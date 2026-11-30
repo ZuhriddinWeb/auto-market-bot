@@ -3,8 +3,10 @@ const { Bot, session, InlineKeyboard, Keyboard, InputFile } = require("grammy");
 const { conversations, createConversation } = require("@grammyjs/conversations");
 const db = require("./database"); // MySQL pool
 const sharp = require("sharp");
-sharp.cache(false);      // ichki keshni o'chiradi
-sharp.concurrency(1); 
+// 💸 Railway xarajatini kamaytirish (admin so'rovi): sharp keshini o'chirish va bitta oqim — RAM kam ishlatiladi.
+// Diqqat: keyingi o'zgarishlarda olib tashlanmasin!
+sharp.cache(false);
+sharp.concurrency(1);
 const axios = require("axios");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -8049,16 +8051,28 @@ async function buildTop3Post() {
   const ch = String(CHANNEL_ID).replace("@", ""), medals = ["🥇", "🥈", "🥉"];
   let caption = `🏆 <b>Kunning eng yaxshi takliflari</b> · ${date}\n\n`;
   pick.forEach(({ ad, pct }, i) => { caption += `${medals[i]} <a href="https://t.me/${ch}/${ad.channelMsgId}">${escapeHtml(ad.carDetails)}${ad.year ? `, ${escapeHtml(ad.year)}` : ""}</a> — <b>${spNum(ad.price)}$</b>${pct ? ` (−${pct}%)` : ""}\n`; });
-  const others = rows.filter((a) => !pick.some((x) => x.ad.id === a.id));
+  // 📋 Qolgan yangi e'lonlar — har biri havola bilan (eski ko'rinishdagidek). Rasm ostidagi matn 1024 belgidan oshmasligi uchun
+  // sig'ganicha yoziladi, qolgani «va yana N ta» bo'lib ketadi.
+  const others = rows.filter((a) => !pick.some((x) => x.ad.id === a.id) && a.channelMsgId);
+  const vis = (h) => h.replace(/<[^>]*>/g, "").replace(/&(amp|lt|gt|quot);/g, "x").length;
+  const tail = `\n👆 <i>Nomini bosing — e'lon ochiladi</i>`;
   if (others.length) {
-    const names = [...new Set(others.map((a) => modelTagName(a)).filter(Boolean))].slice(0, 6).map(escapeHtml);
-    caption += `\n📋 Bugun yana <b>${others.length} ta</b> yangi e'lon: ${names.join(" · ")}${others.length > names.length ? " va boshqalar" : ""}\n`;
+    caption += `\n📋 <b>Bugungi boshqa e'lonlar (${others.length}):</b>\n`;
+    let shown = 0;
+    for (const a of others) {
+      const line = `🚘 <a href="https://t.me/${ch}/${a.channelMsgId}">${escapeHtml(a.carDetails)}${a.year ? `, ${escapeHtml(a.year)}` : ""}</a> — ${spNum(a.price)}$\n`;
+      const rest = others.length - shown - 1;
+      const more = rest > 0 ? `… va yana <b>${rest} ta</b>${WEBAPP_URL ? " — hammasi ilovada 👇" : ""}\n` : "";
+      if (vis(caption + line + more + tail) > 1020) break;
+      caption += line; shown++;
+    }
+    if (shown < others.length) caption += `… va yana <b>${others.length - shown} ta</b>${WEBAPP_URL ? " — hammasi ilovada 👇" : ""}\n`;
   }
-  caption += `\n👆 <i>Nomini bosing — e'lon ochiladi</i>`;
+  caption += tail;
   const kb = new InlineKeyboard();
   if (WEBAPP_URL) kb.url("🔥 Hammasi ilovada", miniAppLink("deal"));
   kb.url("➕ Bepul e'lon berish", sellUrl());
-  return { png, caption: caption.slice(0, 1024), kb };
+  return { png, caption, kb };
 }
 async function sendDailyTop3Classic() { 
   try {
