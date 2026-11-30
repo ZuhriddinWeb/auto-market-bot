@@ -159,10 +159,10 @@ const FIELDS = {
   probeg: { t: "👣 Probeg", ask: "Probegni km da yozing (masalan: <code>85000</code>) yoki <code>Salon</code>" },
   phone: { t: "☎️ Tel", ask: "Telefon raqamini yozing (masalan: <code>+998901234567</code>)" },
   color: { t: "🎨 Rang", ask: "Rangini yozing (masalan: <code>Oq</code>)" },
-  region: { t: "🚩 Viloyat", opts: ["Toshkent sh.", "Toshkent vil.", "Sirdaryo", "Jizzax", "Samarqand", "Farg'ona", "Namangan", "Andijon", "Qashqadaryo", "Surxondaryo", "Buxoro", "Navoiy", "Xorazm", "Qoraqalpog'iston"] },
-  trans: { t: "⚙️ Karobka", opts: ["Mexanika", "Avtomat", "Robot", "Variator"] },
-  paint: { t: "💎 Kraska", opts: ["Toza", "Petno", "Bor"] },
-  fuel: { t: "⛽ Yoqilg'i", opts: ["Benzin", "Benzin+Metan", "Benzin+Propan", "Dizel", "Elektr", "Gibrid"] },
+  region: { t: "🚩 Viloyat" },
+  trans: { t: "⚙️ Karobka" },
+  paint: { t: "💎 Kraska" },
+  fuel: { t: "⛽ Yoqilg'i" },
   photos: { t: "📸 Rasm qo'shish", ask: "Rasm(lar)ni yuboring — qo'shiladi. Tugatgach «✅ Tayyor» ni bosing." },
 };
 
@@ -179,6 +179,25 @@ function createImporter(d) {
     const m = catalog.modelById(hit.modelId);
     return m ? { brandId: m.brandId, modelId: m.id, name: catalog.carName(m.brandName, m.name) } : null;
   };
+  // Tanlov ro'yxatlari — botdagi e'lon berish bilan bir xil (admin paneldagi «Katalog → variantlar» dan; o'zgarsa shu yerda ham o'zgaradi)
+  // value: maydonga yoziladigan qiymat, label: tugmadagi yozuv. type: true — «✍️ Yozib kiritish» ham bo'ladi
+  const fmtK = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  function optionsFor(field) {
+    const O = catalog.AD_OPTIONS || {};
+    const vals = (arr) => (arr || []).map((v) => ({ value: v, label: v }));
+    if (field === "region") return { list: vals(O.regions), cols: 2 };
+    if (field === "trans") return { list: vals(O.transmissions), cols: 2 };
+    if (field === "paint") return { list: vals(O.paints), cols: 3 };
+    if (field === "fuel") return { list: vals(O.fuels), cols: 2 };
+    if (field === "color") return { list: vals(O.colors), cols: 3, type: true };
+    if (field === "year") { const y = new Date().getFullYear() + 1, list = []; for (let i = y; i >= 2000; i--) list.push({ value: i, label: String(i) }); list.push({ value: "old", label: "2000 dan oldin ✍️" }); return { list, cols: 4, type: true }; }
+    if (field === "probeg") {
+      const list = vals(O.probegs);
+      [5000, 10000, 20000, 30000, 50000, 70000, 100000, 120000, 150000, 200000, 250000, 300000].forEach((n) => list.push({ value: String(n), label: fmtK(n) + " km" }));
+      return { list, cols: 3, type: true, note: "Taxminiy qiymatni tanlang yoki aniq raqamni yozing" };
+    }
+    return null;
+  }
   const days = () => { const n = parseInt(getSetting("import:days"), 10); return Number.isFinite(n) && n >= 0 ? n : 7; };
 
   async function init() {
@@ -261,7 +280,7 @@ function createImporter(d) {
     const text = first.caption || first.text || "";
     const photos = msgs.filter((m) => m.photo).map((m) => m.photo[m.photo.length - 1].file_id).slice(0, 10);
     const video = (msgs.find((m) => m.video) || {}).video;
-    const dr = { id: ++seq, p: parseAd(text, matchModel), photos, videoId: video ? video.file_id : null, src: originOf(first), at: Date.now() };
+    const dr = { id: ++seq, p: parseAd(text, matchModel), brandGuess: guessBrand(text), photos, videoId: video ? video.file_id : null, src: originOf(first), at: Date.now() };
     drafts.set(dr.id, dr);
     for (const [k, v] of drafts) if (Date.now() - v.at > 24 * 3600e3) drafts.delete(k);
     await showCard(dr, false);
@@ -293,7 +312,11 @@ function createImporter(d) {
   }
   async function applyEdit(ctx, dr, field, val) {
     const p = dr.p;
-    if (field === "model") { const m = matchModel(latin(val)); if (!m) return ctx.reply("❗️ Bunday model katalogda topilmadi. Boshqacha yozib ko'ring (masalan: Nexia 3)."); p.model = m; }
+    if (field === "model") {
+      const m = matchModel(latin(val));
+      if (!m) { const b = guessBrand(val); editing = null; return ctx.reply("❗️ Bunday model katalogda topilmadi — ro'yxatdan tanlang:", { reply_markup: b ? modelsKb(dr, b) : brandsKb(dr) }); }
+      p.model = m;
+    }
     else if (field === "year") { const y = parseInt(val, 10); if (!(y >= 1980 && y <= new Date().getFullYear() + 1)) return ctx.reply("❗️ Yil 1980 dan hozirgacha bo'lsin."); p.year = y; }
     else if (field === "price") { let v = readNumber(val); if (/ming|k\b/i.test(val) && v < 1000) v *= 1000; if (!(v >= 300 && v <= 500000)) return ctx.reply("❗️ Narxni dollarda yozing (300 dan 500 000 gacha)."); p.price = Math.round(v); p.currency = null; }
     else if (field === "probeg") { if (/salon/i.test(val)) p.probeg = "Salon"; else { let v = readNumber(val); if (v > 0 && v < 1000) v *= 1000; if (!v) return ctx.reply("❗️ Probegni raqamda yozing."); p.probeg = String(Math.round(v)); } }
@@ -321,15 +344,82 @@ function createImporter(d) {
     await ctx.answerCallbackQuery().catch(() => {});
     if (dr) await showCard(dr);
   });
+  // 🚗 Model — o'zimizning katalogdan: avval marka, keyin model
+  function guessBrand(text) {
+    const n = catalog.norm(latin(text));
+    if (!n) return null;
+    let best = null;
+    for (const b of catalog.get().brands) { const k = catalog.norm(b.name); if (k.length >= 3 && n.includes(k) && (!best || k.length > catalog.norm(best.name).length)) best = b; }
+    return best ? best.id : null;
+  }
+  function brandsKb(dr) {
+    const kb = new InlineKeyboard();
+    catalog.get().brands.forEach((b, i) => { kb.text(b.name, `im_b:${dr.id}:${b.id}:0`); if (i % 3 === 2) kb.row(); });
+    kb.row().text("✍️ Nomini yozish", `im_mt:${dr.id}`).text("🔙 Orqaga", `im_ed:${dr.id}`);
+    return kb;
+  }
+  const PER = 24;
+  function modelsKb(dr, brandId, page = 0) {
+    const b = catalog.brandById(brandId), kb = new InlineKeyboard();
+    if (!b) return brandsKb(dr);
+    const list = b.models.slice(page * PER, page * PER + PER);
+    list.forEach((m, i) => { kb.text(m.name, `im_m:${dr.id}:${m.id}`); if (i % 3 === 2) kb.row(); });
+    kb.row();
+    if (page > 0) kb.text("⬅️", `im_b:${dr.id}:${b.id}:${page - 1}`);
+    if ((page + 1) * PER < b.models.length) kb.text("➡️", `im_b:${dr.id}:${b.id}:${page + 1}`);
+    kb.row().text("🔙 Boshqa marka", `im_bl:${dr.id}`).text("✍️ Nomini yozish", `im_mt:${dr.id}`);
+    return kb;
+  }
+  bot.callbackQuery(/^im_bl:(\d+)$/, async (ctx) => {
+    if (!own(ctx)) return ctx.answerCallbackQuery().catch(() => {});
+    const dr = drafts.get(Number(ctx.match[1]));
+    await ctx.answerCallbackQuery().catch(() => {});
+    if (dr) await ctx.editMessageReplyMarkup({ reply_markup: brandsKb(dr) }).catch(() => {});
+  });
+  bot.callbackQuery(/^im_b:(\d+):(\d+):(\d+)$/, async (ctx) => {
+    if (!own(ctx)) return ctx.answerCallbackQuery().catch(() => {});
+    const dr = drafts.get(Number(ctx.match[1]));
+    if (!dr) return ctx.answerCallbackQuery({ text: "Qoralama eskirgan — qayta forward qiling", show_alert: true }).catch(() => {});
+    const b = catalog.brandById(ctx.match[2]);
+    await ctx.answerCallbackQuery({ text: b ? b.name : "" }).catch(() => {});
+    await ctx.editMessageReplyMarkup({ reply_markup: modelsKb(dr, Number(ctx.match[2]), Number(ctx.match[3])) }).catch(() => {});
+  });
+  bot.callbackQuery(/^im_m:(\d+):(\d+)$/, async (ctx) => {
+    if (!own(ctx)) return ctx.answerCallbackQuery().catch(() => {});
+    const dr = drafts.get(Number(ctx.match[1])), m = catalog.modelById(ctx.match[2]);
+    if (!dr || !m) return ctx.answerCallbackQuery({ text: "Topilmadi", show_alert: true }).catch(() => {});
+    dr.p.model = { brandId: m.brandId, modelId: m.id, name: catalog.carName(m.brandName, m.name) };
+    editing = null;
+    await ctx.answerCallbackQuery({ text: "✅ " + dr.p.model.name }).catch(() => {});
+    // Karta xabari bo'lmasa (masalan, «topilmadi» javobidan tanlangan) — kartani yangilash
+    if (ctx.callbackQuery.message && ctx.callbackQuery.message.message_id !== dr.msgId) await ctx.deleteMessage().catch(() => {});
+    await showCard(dr);
+  });
+  bot.callbackQuery(/^im_mt:(\d+)$/, async (ctx) => {
+    if (!own(ctx)) return ctx.answerCallbackQuery().catch(() => {});
+    const dr = drafts.get(Number(ctx.match[1]));
+    if (!dr) return ctx.answerCallbackQuery({ text: "Qoralama eskirgan", show_alert: true }).catch(() => {});
+    editing = { id: dr.id, field: "model" };
+    await ctx.answerCallbackQuery().catch(() => {});
+    await ctx.reply(`✏️ ${FIELDS.model.ask}`, { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🔙 Bekor", `im_back:${dr.id}`) });
+  });
+
   bot.callbackQuery(/^im_f:(\d+):(\w+)$/, async (ctx) => {
     if (!own(ctx)) return ctx.answerCallbackQuery().catch(() => {});
     const dr = drafts.get(Number(ctx.match[1])), f = FIELDS[ctx.match[2]];
     if (!dr || !f) return ctx.answerCallbackQuery({ text: "Qoralama eskirgan", show_alert: true }).catch(() => {});
     await ctx.answerCallbackQuery().catch(() => {});
-    if (f.opts) {
-      const kb = new InlineKeyboard();
-      f.opts.forEach((o, i) => { kb.text(o, `im_v:${dr.id}:${ctx.match[2]}:${i}`); if (i % 3 === 2) kb.row(); });
-      kb.row().text("🔙 Orqaga", `im_ed:${dr.id}`);
+    if (ctx.match[2] === "model") {
+      const bId = (dr.p.model && dr.p.model.brandId) || dr.brandGuess;
+      return ctx.editMessageReplyMarkup({ reply_markup: bId ? modelsKb(dr, bId) : brandsKb(dr) }).catch(() => {});
+    }
+    const op = optionsFor(ctx.match[2]);
+    if (op && op.list.length) {
+      const kb = new InlineKeyboard(), cur = String(dr.p[ctx.match[2]] == null ? "" : dr.p[ctx.match[2]]);
+      op.list.forEach((o, i) => { kb.text((String(o.value) === cur ? "✅ " : "") + o.label, `im_v:${dr.id}:${ctx.match[2]}:${i}`); if (i % op.cols === op.cols - 1) kb.row(); });
+      kb.row();
+      if (op.type) kb.text("✍️ Yozib kiritish", `im_tp:${dr.id}:${ctx.match[2]}`);
+      kb.text("🔙 Orqaga", `im_ed:${dr.id}`);
       return ctx.editMessageReplyMarkup({ reply_markup: kb }).catch(() => {});
     }
     editing = { id: dr.id, field: ctx.match[2] };
@@ -340,11 +430,22 @@ function createImporter(d) {
   });
   bot.callbackQuery(/^im_v:(\d+):(\w+):(\d+)$/, async (ctx) => {
     if (!own(ctx)) return ctx.answerCallbackQuery().catch(() => {});
-    const dr = drafts.get(Number(ctx.match[1])), f = FIELDS[ctx.match[2]];
-    if (!dr || !f || !f.opts) return ctx.answerCallbackQuery().catch(() => {});
-    dr.p[ctx.match[2]] = f.opts[Number(ctx.match[3])];
-    await ctx.answerCallbackQuery({ text: "✅ " + f.opts[Number(ctx.match[3])] }).catch(() => {});
+    const dr = drafts.get(Number(ctx.match[1])), field = ctx.match[2], op = optionsFor(field);
+    const o = op && op.list[Number(ctx.match[3])];
+    if (!dr || !o) return ctx.answerCallbackQuery({ text: "Ro'yxat o'zgargan — qayta oching" }).catch(() => {});
+    if (o.value === "old") { editing = { id: dr.id, field }; await ctx.answerCallbackQuery().catch(() => {}); return ctx.reply(`✏️ ${FIELDS[field].ask}`, { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🔙 Bekor", `im_back:${dr.id}`) }); }
+    dr.p[field] = o.value;
+    await ctx.answerCallbackQuery({ text: "✅ " + o.label }).catch(() => {});
     await showCard(dr);
+  });
+  // ✍️ Ro'yxatda yo'q qiymatni yozib kiritish (yil, probeg, rang)
+  bot.callbackQuery(/^im_tp:(\d+):(\w+)$/, async (ctx) => {
+    if (!own(ctx)) return ctx.answerCallbackQuery().catch(() => {});
+    const dr = drafts.get(Number(ctx.match[1])), f = FIELDS[ctx.match[2]];
+    if (!dr || !f) return ctx.answerCallbackQuery({ text: "Qoralama eskirgan", show_alert: true }).catch(() => {});
+    editing = { id: dr.id, field: ctx.match[2] };
+    await ctx.answerCallbackQuery().catch(() => {});
+    await ctx.reply(`✏️ ${f.ask}`, { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🔙 Bekor", `im_back:${dr.id}`) });
   });
   bot.callbackQuery(/^im_no:(\d+)$/, async (ctx) => {
     if (!own(ctx)) return ctx.answerCallbackQuery().catch(() => {});
