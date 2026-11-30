@@ -2914,6 +2914,23 @@
       ]);
       return row;
     }
+    // 📝 E'lon berish usuli: Telegram ichidagi forma / chat (savol-javob)
+    function adModeCard() {
+      var src = data.adSources || { app: 0, bot: 0 }, total = src.app + src.bot, pct = total ? Math.round((src.app / total) * 100) : 0;
+      var desc = { app: "«E'lon berish» bosilganda Telegram ichidagi forma taklif qilinadi, ostida kichik «chatda to'ldirish» tugmasi qoladi. Tavsiya etiladi.", only: "Faqat forma. Forma ochilmasa, foydalanuvchi /chatda buyrug'i bilan eski usulda to'ldiradi.", both: "Forma va chat ikkalasi teng tanlov sifatida chiqadi (avvalgidek)." };
+      var chips = h("div", { class: "chips" }, ["app", "only", "both"].map(function (k) {
+        return h("button", { type: "button", class: "chip" + (k === data.adMode ? " on" : ""), text: data.adModes[k], onclick: function () {
+          api("/api/admin/features", { json: { adMode: k } }).then(function (r) { if (!r || !r.ok) return toast((r && r.error) || "Saqlab bo'lmadi"); data.adMode = k; haptic("success"); toast("📝 " + data.adModes[k]); drawList(); });
+        } });
+      }));
+      return apCard("E'lon berish usuli", "plus", null, [
+        h("p", { class: "help", text: desc[data.adMode] + " Kanaldagi «E'lon berish» tugmalari ham shunga qarab ochiladi." }), chips,
+        h("div", { class: "ap-share" }, [
+          h("div", { class: "ap-share-bar", role: "img", "aria-label": "Oxirgi 14 kun: formadan " + pct + "%" }, [h("i", { style: "width:" + pct + "%" })]),
+          h("small", { text: total ? "Oxirgi 14 kun: formadan " + src.app + " ta (" + pct + "%), chatdan " + src.bot + " ta" : "Oxirgi 14 kunda e'lon yo'q" }),
+        ]),
+      ], "w2");
+    }
     function styleCard() {
       var cur = data.style;
       var chips = h("div", { class: "chips" }, Object.keys(data.styles).map(function (k) {
@@ -2945,6 +2962,18 @@
         K.stats ? h("p", { class: "help", text: "Bot ishga tushganidan beri: " + K.stats.spamDeleted + " ta spam o'chirildi, " + K.stats.commentsNotified + " ta izoh haqida sotuvchiga xabar berildi." }) : null,
         h("p", { class: "help", text: "Izohlar uchun: Kanal → Tahrirlash → Muhokama → guruh ulang va botni o'sha guruhga admin qiling (xabarlarni o'chirish huquqi bilan). Pullik postlar uchun: Kanal → Tahrirlash → «Xabarlar» (DM) ni yoqing va narx belgilang; botga «Xabarlarni boshqarish» huquqini bering." }),
       ]));
+      // 📥 Import (forward)
+      if (data.importInfo) {
+        var II = data.importInfo;
+        var dchips = h("div", { class: "chips" }, [3, 5, 7, 10, 14, 0].map(function (n) {
+          return h("button", { type: "button", class: "chip" + (n === II.days ? " on" : ""), text: n ? n + " kun" : "Cheksiz", onclick: function () { api("/api/admin/features", { json: { importDays: n } }).then(function (r) { if (!r || !r.ok) return toast((r && r.error) || "Xato"); II.days = n; toast("⏳ Saqlandi"); drawList(); }); } });
+        }));
+        var ist = II.stats && II.stats.length ? h("div", { class: "ap-qlist" }, II.stats.map(function (x) { return h("div", null, [h("b", { text: x.src || "—" }), h("span", { text: x.total + " ta · bugun " + x.today + " · faol " + x.active })]); })) : h("p", { class: "help", text: "Hali import qilinmagan." });
+        out.push(apCard("Import (boshqa kanaldan)", "send", null, [
+          h("p", { class: "help", text: "Boshqa kanaldagi e'lonni botga forward qiling (albom bo'lsa — hammasini birga). Bot matnni o'qib, tekshiruv kartasini yuboradi: «✅ Kanalga joylash» yoki «✏️ Tuzatish». Egasi botda yo'q, shuning uchun e'lon belgilangan muddatdan keyin kanaldan o'zi o'chadi:" }),
+          dchips, h("p", { class: "help", style: "margin:12px 0 4px", text: "Oxirgi 30 kun:" }), ist,
+        ]));
+      }
       // 🗺 Viloyat kanallari
       var rows = (data.regionsList || []).map(function (rg) {
         var inp = h("input", { class: "input", placeholder: "@kanal yoki -100…", value: (K.regions || {})[rg] || "", "aria-label": rg + " kanali" });
@@ -2971,6 +3000,7 @@
     function drawList() {
       body.innerHTML = "";
       var grid = h("div", { class: "ap-grid" });
+      if (!search && (filter === "all" || filter === "post") && data.hasWebApp) grid.appendChild(adModeCard());
       if (!search && (filter === "all" || filter === "post")) grid.appendChild(styleCard());
       FEAT_ORDER.forEach(function (g) {
         if (filter !== "all" && filter !== g) return;

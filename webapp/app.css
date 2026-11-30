@@ -1064,3 +1064,7 @@ button.ap-kpi { cursor: pointer; }
 }
 @media (min-width: 900px) and (max-width: 1180px) { .ap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 899px) { .ap-rt b { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } }
+.ap-share { margin-top: 12px; display: grid; gap: 6px; }
+.ap-share-bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.ap-share-bar i { display: block; height: 100%; background: var(--brand); border-radius: 4px; }
+.ap-share small { color: var(--ink-2); font-size: 12.5px; }

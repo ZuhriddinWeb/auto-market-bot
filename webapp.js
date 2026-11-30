@@ -51,7 +51,7 @@ const UPLOAD_TTL_MS = 3 * 60 * 60 * 1000;   // yuklangan fayl 3 soat ichida ishl
 const UPLOADS_PER_WINDOW = 30;              // bitta foydalanuvchi 30 daqiqada eng ko'pi 30 ta fayl
 const UPLOAD_WINDOW_MS = 30 * 60 * 1000;
 const PAGE_SIZE = 20;
-const PHOTO_CACHE_MAX = 400;
+const PHOTO_CACHE_MAX = 60;
 const STATIC_FILES = {
   "/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/app.css": "app.css",
   // Shriftlar o'zimizda (Google Fonts'ga bog'liq emas — sekin internetda ham tez ochiladi)
@@ -1295,7 +1295,11 @@ function startWebApp(deps) {
     if (!needAdmin(res, user)) return;
     const F = AF();
     if (!F) return sendJson(res, 400, { ok: false, error: "Mavjud emas" });
-    sendJson(res, 200, { ok: true, groups: F.groups, items: F.items(), styles: F.styles(), style: F.postStyle(), kanal: F.kanal.status(), regionsList: F.kanal.REGIONS, queue: await F.kanal.queueList() });
+    // 📝 E'lon berish usuli va oxirgi 14 kunda qayerdan berilgani
+    let adSources = { app: 0, bot: 0 };
+    try { const [rs] = await db.execute("SELECT source, COUNT(*) AS c FROM ads WHERE created_at >= NOW() - INTERVAL 14 DAY GROUP BY source"); rs.forEach((r) => { if (r.source === "miniapp") adSources.app += Number(r.c); else adSources.bot += Number(r.c); }); } catch (e) {}
+    const imp = F.importer ? { days: F.importer.days(), stats: await F.importer.stats().catch(() => []) } : null;
+    sendJson(res, 200, { ok: true, importInfo: imp, adMode: F.adMode(), adModes: F.adModes, hasWebApp: F.hasWebApp, adSources, groups: F.groups, items: F.items(), styles: F.styles(), style: F.postStyle(), kanal: F.kanal.status(), regionsList: F.kanal.REGIONS, queue: await F.kanal.queueList() });
   }
   async function handleAdminFeatureSet(req, res, user) {
     if (!needAdmin(res, user)) return;
@@ -1309,6 +1313,16 @@ function startWebApp(deps) {
       return sendJson(res, 200, { ok: true, on: !!b.on });
     }
     if (b.all != null) { for (const it of F.items()) if (it.key !== "top3_classic") await F.setOn(it.key, !!b.all); return sendJson(res, 200, { ok: true }); }
+    if (b.importDays != null) {
+      if (!F.importer || !(await F.importer.setDays(b.importDays))) return sendJson(res, 400, { ok: false, error: "Noto'g'ri muddat" });
+      return sendJson(res, 200, { ok: true });
+    }
+    if (b.adMode != null) {
+      if (!F.adModes[b.adMode]) return sendJson(res, 400, { ok: false, error: "Noto'g'ri rejim" });
+      await F.setSetting("ad:mode", String(b.adMode));
+      logLine(user, `🖥 Admin (ilova): e'lon berish usuli — ${F.adModes[b.adMode]}`, null, 0);
+      return sendJson(res, 200, { ok: true });
+    }
     if (b.gap != null) {
       const n = int(b.gap); if (![3, 5, 7, 10, 15, 20, 30].includes(n)) return sendJson(res, 400, { ok: false, error: "Noto'g'ri oraliq" });
       await F.setSetting("smooth:gap", String(n)); return sendJson(res, 200, { ok: true });

@@ -3,6 +3,8 @@ const { Bot, session, InlineKeyboard, Keyboard, InputFile } = require("grammy");
 const { conversations, createConversation } = require("@grammyjs/conversations");
 const db = require("./database"); // MySQL pool
 const sharp = require("sharp");
+sharp.cache(false);      // ichki keshni o'chiradi
+sharp.concurrency(1); 
 const axios = require("axios");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -2204,6 +2206,11 @@ function parseModelAnswer(res, prefix, brand) {
 const BOT_LINK_USERNAME = String(process.env.BOT_USERNAME || "arzonida_bot").replace(/^@/, "");
 const miniAppLink = (param) => `https://t.me/${BOT_LINK_USERNAME}?startapp${param ? "=" + param : ""}`;
 const APP_IN_CHANNEL = !!WEBAPP_URL && process.env.APP_BUTTON_IN_CHANNEL !== "0";
+// 📝 E'lon berish usuli (admin paneldan): both — forma va chat teng; app — Telegram ichidagi forma asosiy (sukut); only — faqat forma
+const AD_MODES = { app: "Forma asosiy, chat — zaxira", only: "Faqat Telegram ichidagi forma", both: "Forma va chat teng" };
+const adMode = () => { if (!WEBAPP_URL) return "both"; const v = botSettings.get("ad:mode"); return AD_MODES[v] ? v : "app"; };
+// Kanal va xabarlardagi «E'lon berish» tugmalari: forma rejimida — to'g'ridan-to'g'ri Telegram ichidagi formaga
+const sellUrl = () => (adMode() === "both" ? `https://t.me/${BOT_LINK_USERNAME}` : miniAppLink("new"));
 
 // Kanaldagi post havolasi va «ulashish» havolasi (Telegram'da chat tanlash oynasi ochiladi)
 const CHANNEL_USERNAME = CHANNEL_ID.replace(/^@/, "");
@@ -2226,7 +2233,7 @@ const AD_CHANNEL_MARKUP = (adId, msgId = null) => {
   if (postStyle() !== "0") return adChannelMarkupNew(adId, msgId);
   const kb = new InlineKeyboard();
   kb.url("❤️ Saqlash", `https://t.me/${BOT_LINK_USERNAME}?start=fav_${adId}`);
-  if (isAutoOn("btn_sell")) kb.url("➕ E'lon berish", `https://t.me/${BOT_LINK_USERNAME}`);
+  if (isAutoOn("btn_sell")) kb.url("➕ E'lon berish", sellUrl());
   kb.row();
   const extra = [];
   if (APP_IN_CHANNEL && isAutoOn("btn_app")) extra.push(["📱 Ilovada ochish", miniAppLink(`ad_${adId}`)]);
@@ -2248,7 +2255,7 @@ function adChannelMarkupNew(adId, msgId) {
   if (isAutoOn("btn_similar")) kb.url("🔔 O'xshashi chiqsa", `https://t.me/${BOT_LINK_USERNAME}?start=sim_${adId}`);
   kb.row();
   const r3 = [];
-  if (isAutoOn("btn_sell")) r3.push(["➕ Bepul e'lon berish", `https://t.me/${BOT_LINK_USERNAME}`]);
+  if (isAutoOn("btn_sell")) r3.push(["➕ Bepul e'lon berish", sellUrl()]);
   if (msgId && isAutoOn("share_btn")) r3.push(["↗️ Ulashish", channelShareLink(msgId)]);
   if (isAutoOn("btn_admin")) r3.push(["👤 Admin", "https://t.me/uzdev75"]);
   if (r3.length) { r3.forEach(([t, u]) => kb.url(t, u)); kb.row(); }
@@ -2853,7 +2860,14 @@ function autoPostsView() {
     Object.keys(POST_STYLES).forEach((k, i) => { kb.text(`${k === ps ? "✅ " : ""}${POST_STYLES[k]}`, `ps_set:${k}`); if (i === 2) kb.row(); });
     kb.row().text("👁 Namuna", "ps_prev").text(postRestyleJob ? "⏹ To'xtatish" : "🔄 Faol e'lonlarga qo'llash", postRestyleJob ? "ps_stop" : "ps_bulk").row();
   }
-  if (autoPage === 2) text += `\n<i>⏱ Navbat va oraliq: /navbat · 🗺 Viloyat kanallari: /viloyat</i>\n`;
+  if (autoPage === 2) {
+    text += `\n<i>⏱ Navbat va oraliq: /navbat · 🗺 Viloyat kanallari: /viloyat</i>\n`;
+    if (WEBAPP_URL) {
+      text += `\n📝 <b>E'lon berish usuli:</b> ${AD_MODES[adMode()]}\n<i>Kanaldagi «E'lon berish» tugmalari ham shunga qarab formani yoki botni ochadi.</i>\n`;
+      for (const k of ["app", "only", "both"]) kb.text(`${k === adMode() ? "✅ " : ""}${{ app: "Forma asosiy", only: "Faqat forma", both: "Teng" }[k]}`, `adm_mode:${k}`);
+      kb.row();
+    }
+  }
   for (const [g, title] of AUTO_GROUPS.filter(([g]) => AUTO_PAGES[autoPage].includes(g))) {
     text += `\n${title}\n`;
     for (const p of AUTO_POSTS.filter((x) => x.group === g)) {
@@ -2890,9 +2904,16 @@ const kanal = require("./kanal").createKanal({
   db, bot, CHANNEL_ID, CHANNEL_USER, ADMIN_ID, isAutoOn, market, formatNum, escapeHtml, InlineKeyboard, InputFile, sharp, PM,
   getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v),
   WEBAPP_URL, BOT_LINK_USERNAME, miniAppLink: (p) => miniAppLink(p), hashTag, modelTagName: (a) => modelTagName(a), postStyle: () => postStyle(),
-  buildTop3Post: () => buildTop3Post(), dealStatus, publishApprovedAd: (id) => publishApprovedAd(id),
+  buildTop3Post: () => buildTop3Post(), dealStatus, sellUrl: () => sellUrl(), publishApprovedAd: (id) => publishApprovedAd(id),
   fileBuffer: async (fid) => { const f = await bot.api.getFile(fid); return downloadBuffer(`https://api.telegram.org/file/bot${process.env.BOT_TOKEN}/${f.file_path}`); },
 });
+// 📥 IMPORT: boshqa kanaldagi e'lonni botga forward qilish → tekshiruv kartasi → kanalga (importer.js)
+const importer = require("./importer").createImporter({
+  db, bot, ADMIN_ID, CHANNEL_ID, catalog, market, kanal, InlineKeyboard, escapeHtml, formatNum, isAutoOn,
+  getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v),
+  publishApprovedAd: (id) => publishApprovedAd(id), adminBusy: () => adminAwaiting(),
+});
+AUTO_POSTS.push({ key: "import", group: "tizim", btn: "Import (forward)", title: "📥 Boshqa kanaldagi e'lonni botga forward qilsangiz — o'qib, tekshirib, kanalga joylashga tayyorlaydi (/import)", when: "forward qilganingizda" });
 for (const f of kanal.FEATURES) AUTO_POSTS.push({ ...f, ...(f.runnable ? { run: () => kanal.runNow(f.key), kprev: ["digest", "toc", "tips", "story"].includes(f.key) } : {}) });
 // Admin panel «Bugun kanalda» uchun — eski jadval (runScheduledPosts bilan bir xil vaqtlar)
 const BASE_TIMELINE = [
@@ -6043,7 +6064,7 @@ bot.callbackQuery(/^salon_approve:(\d+)/, async (ctx) => {
     `🚗 <i>Ishonchli avtosalon | @engarzonidamoshina</i>`;
 
   const channelKb = new InlineKeyboard()
-    .url("🤖 O'z e'loningizni bering", "https://t.me/arzonida_bot").row()
+    .url("🤖 O'z e'loningizni bering", sellUrl()).row()
     .url("📢 Kanalimiz", "https://t.me/engarzonidamoshina");
 
   try {
@@ -6205,7 +6226,7 @@ async function publishApprovedAd(adOrId) {
     await db.execute("UPDATE ads SET status='active', channelMsgId=?, secondChannelMsgId=?, posted_at = COALESCE(posted_at, NOW()) WHERE id=?", [msg.message_id, secondMsgId, adId]);
     if (fs.existsSync(collagePath)) fs.unlinkSync(collagePath);
     await kanal.copyRegional(ad, msg.message_id, channelMarkup); // 🗺 viloyat kanali (yoqilgan bo'lsa)
-    try {
+    if (ad.source !== "import") try {
       await bot.api.sendMessage(ad.userId, `🎉 <b>Tabriklaymiz!</b>\n\nSizning <b>${ad.carDetails}</b> e'loningiz kanalga joylandi.\n\n💡 <b>Eslatma:</b> Agar mashinangiz sotilsa, pastdagi <b>«📂 Mening e'lonlarim»</b> bo'limiga kirib <b>«Sotildi»</b> deb belgilab qo'yishni unutmang. Shuningdek, o'sha yerdan e'lon narxini pasaytirishingiz ham mumkin!${voteHintForSeller()}\n\nE'loningiz: ${channelPostLink(msg.message_id)}`, { parse_mode: "HTML", reply_markup: mainMenu });
     } catch (e) {
       console.log(`⚠️ ${ad.userId} ID egasi botni blok qilgani sababli xabar bormadi.`);
@@ -6443,6 +6464,8 @@ bot.use(createConversation(rejectReasonConversation));
 // "The conversation 'soldConversation' has not been registered!" xatosi chiqadi.
 bot.use(createConversation(editPriceConversation));
 bot.use(createConversation(soldConversation));
+// 📥 Admin forward qilgan e'lonlar — faol suhbat bo'lmaganda (suhbatlar uni o'zi yutadi)
+bot.use((ctx, next) => (importer ? importer.mw(ctx, next) : next()));
 
 // Yangi e'lonni rad etish tugmasi
 bot.callbackQuery(/^reject:(\d+)/, async (ctx) => {
@@ -6790,25 +6813,55 @@ bot.hears("📝 E'lon berish", async (ctx) => {
 
   if (ctx.session) ctx.session.editAdData = null;
 
-  // Mini App ulangan bo'lsa — foydalanuvchi o'zi tanlaydi: ilovada (forma) yoki botda (savol-javob)
-  if (WEBAPP_URL) {
-    return ctx.reply(
-      "📝 <b>E'lonni qanday to'ldirasiz?</b>\n\n" +
-      (paidAdsOn() && ctx.from.id !== ADMIN_ID ? `💳 <b>E'lon joylash: ${somFmt(getPrice("ad"))}</b> — oxirida to'lov cheki so'raladi.\n\n` : "") +
-      "📱 <b>Ilovada</b> — barcha maydonlar bitta sahifada, 1-2 daqiqada tayyor.\n" +
-      "💬 <b>Bot orqali</b> — savol-javob tarzida, qadamma-qadam.",
-      {
-        parse_mode: "HTML",
-        reply_markup: new InlineKeyboard()
-          .webApp("📱 Ilovada to'ldirish", `${WEBAPP_URL}/#/new`).row()
-          .text("💬 Bot orqali to'ldirish", "ad_via_bot"),
-      }
-    );
-  }
+  // Telegram ichidagi forma (Mini App) ulangan bo'lsa — rejimga qarab (admin paneldan: AD_MODES)
+  if (WEBAPP_URL) return ctx.reply(sellIntroText(ctx.from.id), { parse_mode: "HTML", reply_markup: sellIntroKb() });
   if (paidAdsOn() && ctx.from.id !== ADMIN_ID) {
     await ctx.reply(`💳 <b>E'lon joylash: ${somFmt(getPrice("ad"))}</b> — oxirida to'lov cheki so'raladi.`, { parse_mode: "HTML" });
   }
   await ctx.conversation.enter("createAdConversation");
+});
+
+// «Ilova» deganda ko'pchilik Android ilovani tushunadi — shuning uchun «Telegram ichida, hech narsa yuklab olinmaydi» deb aniq aytamiz
+function sellIntroText(userId) {
+  const paid = paidAdsOn() && userId !== ADMIN_ID ? `\n💳 <b>E'lon joylash: ${somFmt(getPrice("ad"))}</b> — oxirida to'lov cheki so'raladi.\n` : "";
+  const mode = adMode();
+  if (mode === "both") {
+    return "📝 <b>E'lonni qanday to'ldirasiz?</b>\n" + paid + "\n" +
+      "📲 <b>Forma</b> — Telegram ichida ochiladi, hech narsa yuklab olish shart emas. Barcha maydonlar bitta sahifada, 1–2 daqiqada tayyor.\n" +
+      "💬 <b>Chatda</b> — savol-javob tarzida, qadamma-qadam.";
+  }
+  return "📝 <b>E'lon berish — Telegram'ning o'zida!</b>\n\n" +
+    "Hech qanday dastur yuklab olish shart emas. Pastdagi tugmani bosing — e'lon formasi <b>shu yerda, Telegram ichida</b> ochiladi, Telegram'dan chiqmaysiz.\n\n" +
+    "✅ Hamma narsa bitta sahifada — 1–2 daqiqada tayyor\n" +
+    "✅ Model va yilni ro'yxatdan tanlaysiz, rasmlarni birdaniga yuklaysiz\n" +
+    "✅ Mashinangizning bozor narxini darhol ko'rasiz\n" + paid +
+    (mode === "only" ? "\n<i>Forma ochilmasa (eski Telegram yoki sekin internet) — /chatda buyrug'ini yuboring, savol-javob tarzida to'ldirasiz.</i>" : "");
+}
+function sellIntroKb() {
+  const mode = adMode();
+  const kb = new InlineKeyboard().webApp(mode === "both" ? "📲 Formada to'ldirish" : "📲 E'lon berish (Telegram ichida)", `${WEBAPP_URL}/#/new`).row();
+  if (mode === "both") kb.text("💬 Chatda to'ldirish", "ad_via_bot");
+  else if (mode === "app") kb.text("💬 Forma ochilmasa — chatda to'ldirish", "ad_via_bot");
+  return kb;
+}
+// Zaxira: forma ochilmasa — chatda (savol-javob). «Faqat forma» rejimida ham ishlaydi.
+bot.command("chatda", async (ctx) => {
+  if (ctx.chat.type !== "private") return;
+  const check = await checkCanPostAd(ctx.from.id);
+  if (!check.ok) {
+    if (check.code === "not_subscribed") return askForSub(ctx);
+    return ctx.reply(check.message, { parse_mode: "HTML" });
+  }
+  if (ctx.session) ctx.session.editAdData = null;
+  if (paidAdsOn() && ctx.from.id !== ADMIN_ID) await ctx.reply(`💳 <b>E'lon joylash: ${somFmt(getPrice("ad"))}</b> — oxirida to'lov cheki so'raladi.`, { parse_mode: "HTML" });
+  await ctx.conversation.enter("createAdConversation");
+});
+// 📝 Admin: e'lon berish usulini tanlash (Avto-xabarlar → «⚙️ Tizim» sahifasi va ilovadagi «Imkoniyatlar»)
+bot.callbackQuery(/^adm_mode:(app|only|both)$/, async (ctx) => {
+  if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {});
+  await setBotSetting("ad:mode", ctx.match[1]);
+  await ctx.answerCallbackQuery({ text: "📝 " + AD_MODES[ctx.match[1]] }).catch(() => {});
+  await showAutoPosts(ctx);
 });
 
 // "💬 Bot orqali to'ldirish" tanlanganda — eski (savol-javob) usul
@@ -7810,7 +7863,7 @@ async function buildWeeklyReport() {
   text += `\n<i>Narxlar — kanaldagi real e'lonlar medianasi (shu model va yil bo'yicha). O'zgarish — oldingi 4 haftaga nisbatan.</i>`;
   const kb = new InlineKeyboard();
   if (WEBAPP_URL) kb.url("🔥 Arzon e'lonlar", miniAppLink("deal")).url("🧮 Narxini bilish", miniAppLink("evaluate")).row();
-  kb.url("➕ Bepul e'lon berish", `https://t.me/${BOT_LINK_USERNAME}`);
+  kb.url("➕ Bepul e'lon berish", sellUrl());
   return { text, kb, headText, modelsText, dealsText };
 }
 // =====================================================================
@@ -7821,7 +7874,7 @@ const BOT_URL = () => `https://t.me/${BOT_LINK_USERNAME}`;
 const chartKb = (deal = true) => {
   const kb = new InlineKeyboard();
   if (WEBAPP_URL) { if (deal) kb.url("🔥 Arzon e'lonlar", miniAppLink("deal")); kb.url("🧮 Narxini bilish", miniAppLink("evaluate")).row(); }
-  return kb.url("➕ Bepul e'lon berish", BOT_URL());
+  return kb.url("➕ Bepul e'lon berish", sellUrl());
 };
 const fitCaption = (parts) => { // Telegram rasm izohi ≤ 1024 belgi: sig'maganini oxiridan tashlaymiz
   const p = parts.filter(Boolean);
@@ -7850,7 +7903,7 @@ async function buildYearsPost(off = 0) {
   // Obunachilar uchun: o'z modelini tanlash tugmasi (ilovadagi «Narxini bilish»)
   const kb = new InlineKeyboard();
   if (WEBAPP_URL) kb.url("🔎 Boshqa model narxini bilish", miniAppLink("evaluate")).row();
-  kb.url("➕ Bepul e'lon berish", BOT_URL());
+  kb.url("➕ Bepul e'lon berish", sellUrl());
   const how = WEBAPP_URL
     ? `🚗 <b>Mashinangiz boshqa modelmi?</b>\nPastdagi <b>«🔎 Boshqa model narxini bilish»</b> tugmasini bosing — modeli va yilini tanlang, bozor narxi bir zumda chiqadi 👇`
     : `🚗 <b>Mashinangiz boshqa modelmi?</b>\nBotga yozing — modeli va yilini tanlang, bozor narxini aytamiz 👉 @${BOT_LINK_USERNAME}`;
@@ -7949,7 +8002,7 @@ async function sendTopSearched() {
     text += `\n💡 <i>Sotuvchilar uchun: agar sizda shu ro'yxatdagi mashina bo'lsa — hoziroq e'lon bering, xaridorlar tayyor turibdi!</i>`;
 
     const kb = new InlineKeyboard()
-      .url("➕ Tekin e'lon berish", "https://t.me/arzonida_bot").row()
+      .url("➕ Tekin e'lon berish", sellUrl()).row()
       .url("🔍 Mashina qidirish", "https://t.me/arzonida_bot");
 
     await bot.api.sendMessage(CHANNEL_ID, text, { parse_mode: "HTML", reply_markup: kb });
@@ -8004,7 +8057,7 @@ async function buildTop3Post() {
   caption += `\n👆 <i>Nomini bosing — e'lon ochiladi</i>`;
   const kb = new InlineKeyboard();
   if (WEBAPP_URL) kb.url("🔥 Hammasi ilovada", miniAppLink("deal"));
-  kb.url("➕ Bepul e'lon berish", `https://t.me/${BOT_LINK_USERNAME}`);
+  kb.url("➕ Bepul e'lon berish", sellUrl());
   return { png, caption: caption.slice(0, 1024), kb };
 }
 async function sendDailyTop3Classic() { 
@@ -8062,7 +8115,7 @@ async function sendDailyTop3Classic() {
     // 🚀 PREMIUM TUGMALAR
     const proKeyboard = new InlineKeyboard()
       .url("🔍 Mashina izlash", "https://t.me/arzonida_bot").row()
-      .url("➕ Tekin e'lon berish", "https://t.me/arzonida_bot");
+      .url("➕ Tekin e'lon berish", sellUrl());
 
     // Asosiy kanalga yuborish
     await bot.api.sendMessage(CHANNEL_ID, text, {
@@ -8553,7 +8606,7 @@ setInterval(checkVipExpiry, 10 * 60 * 1000).unref();
 setTimeout(checkVipExpiry, 60 * 1000).unref();
 
 setInterval(() => runScheduledPosts(new Date()), 60 * 1000 * 30);
-module.exports = { kanal, publishApprovedAd, recentActions, BASE_TIMELINE, AUTO_POSTS, pmPublish, pmTick, pmParseWhen, postStyle, buildChannelCaption, renderAdImage, updateChannelPost, refreshChannelCaption, AD_CHANNEL_MARKUP_FN: (...a) => AD_CHANNEL_MARKUP(...a), offers, offerCounterWait, buildWeeklyReport, sendWeeklyAnalytics, CHART_POSTS, publishChartPost, charts, nudgeLowViewAds, loadBotSettings, alertMatchesAd, notifyAlertsForAd, flushNotifyQueue, deliverNotice, runScheduledPosts, addPriceVoteLine, AD_CHANNEL_MARKUP, checkVipExpiry, changeAdPrice, useFreeUp, finishSalonAppAds, downloadBuffer, createCollage, submitNewAdToAdmin }; // testlar uchun
+module.exports = { importer, kanal, publishApprovedAd, recentActions, BASE_TIMELINE, AUTO_POSTS, pmPublish, pmTick, pmParseWhen, postStyle, buildChannelCaption, renderAdImage, updateChannelPost, refreshChannelCaption, AD_CHANNEL_MARKUP_FN: (...a) => AD_CHANNEL_MARKUP(...a), offers, offerCounterWait, buildWeeklyReport, sendWeeklyAnalytics, CHART_POSTS, publishChartPost, charts, nudgeLowViewAds, loadBotSettings, alertMatchesAd, notifyAlertsForAd, flushNotifyQueue, deliverNotice, runScheduledPosts, addPriceVoteLine, AD_CHANNEL_MARKUP, checkVipExpiry, changeAdPrice, useFreeUp, finishSalonAppAds, downloadBuffer, createCollage, submitNewAdToAdmin }; // testlar uchun
 
 // ==============================================================
 // 🧯 JAVOBSIZ TUGMALAR (eng oxirida turishi shart — boshqa handlerlardan keyin)
@@ -8732,6 +8785,7 @@ const adminAwaiting = () => !!(adminPriceEdit || adminInput);
 // ==============================================================
 dbReady.finally(async () => {
   kanal.start(); // 📢 yangi kanal imkoniyatlari taymeri (har daqiqa)
+  importer.start(); // 📥 import: ustunlar va muddati tugaganlarni o'chirish
   // 📱 MINI APP serveri (Railway PORT ni o'zi beradi). Xato bo'lsa ham bot ishlayveradi.
   try {
     const { startWebApp } = require("./webapp");
@@ -8758,6 +8812,7 @@ dbReady.finally(async () => {
         setOn: (k, on) => setAutoOn(k, on), setSetting: (k, v) => setBotSetting(k, v),
         styles: () => POST_STYLES, postStyle: () => postStyle(),
         recentActions: () => recentActions,
+        adMode: () => adMode(), adModes: AD_MODES, hasWebApp: !!WEBAPP_URL, importer,
         isKanal: (k) => kanal.FEATURES.some((f) => f.key === k),
         previewChart: async (key) => {
           if (!CHART_POSTS[key]) return { ok: false, error: "Bu post uchun namuna yo'q" };

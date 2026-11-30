@@ -89,7 +89,7 @@ function createKanal(d) {
   const sellKb = () => {
     const kb = new InlineKeyboard();
     if (d.WEBAPP_URL) kb.url("📱 Ilovada ko'rish", d.miniAppLink("deal"));
-    return kb.url("➕ Bepul e'lon berish", `https://t.me/${d.BOT_LINK_USERNAME}`);
+    return kb.url("➕ Bepul e'lon berish", d.sellUrl ? d.sellUrl() : `https://t.me/${d.BOT_LINK_USERNAME}`);
   };
   async function firstPhotoBuffer(ad) {
     try { const id = String(ad.photoId || "").split(",")[0]; return id ? await d.fileBuffer(id) : null; } catch (e) { return null; }
@@ -414,7 +414,7 @@ function createKanal(d) {
       top.filter((m) => m.id).slice(0, 12).forEach((m, i) => { kb.url(`${m.name} · ${m.n}`, d.miniAppLink(`m_${m.id}`)); if (i % 3 === 2) kb.row(); });
       kb.row().url("🔎 Barcha e'lonlar", d.miniAppLink(""));
     }
-    kb.url("➕ E'lon berish", `https://t.me/${d.BOT_LINK_USERNAME}`);
+    kb.url("➕ E'lon berish", d.sellUrl ? d.sellUrl() : `https://t.me/${d.BOT_LINK_USERNAME}`);
     return { text: text.slice(0, 4000), kb };
   }
   async function updateToc() {
