@@ -110,6 +110,18 @@
   function digits(s) { return String(s == null ? "" : s).replace(/\D/g, ""); }
   function fmtNum(s) { var d = digits(s); return d ? Number(d).toLocaleString("en-US").replace(/,/g, " ") : ""; }
   function fmtPrice(s) { var n = fmtNum(s); return n ? n + " $" : ""; }
+  // 💱 So'mda narx: «127 mln so'm», «950 ming so'm»; to'liq — «127 000 000 so'm»
+  function fmtUzs(n, short) {
+    n = Math.round(Number(n) || 0); if (!n) return "";
+    if (!short) return fmtNum(n) + " so'm";
+    if (n >= 1e9) return String(Math.round(n / 1e7) / 100).replace(".", ",") + " mlrd so'm";
+    if (n >= 1e6) return String(Math.round(n / 1e5) / 10).replace(".", ",") + " mln so'm";
+    if (n >= 1e3) return fmtNum(Math.round(n / 1e3)) + " ming so'm";
+    return fmtNum(n) + " so'm";
+  }
+  // E'lon narxi: so'mda kiritilgan bo'lsa — so'm (asosiy), aks holda $
+  function adPrice(it) { return it && it.priceUzs ? fmtUzs(it.priceUzs, true) : fmtPrice(it && it.price); }
+  function fxRate() { return (catalog && catalog.fx && catalog.fx.rate) || 0; }
   function fmtKm(p) {
     if (p === "Salon") return "Yangi, 0 km";
     var t = String(p == null ? "" : p).trim();
@@ -282,7 +294,7 @@
   function modelById(id) {
     for (var i = 0; i < catalog.brands.length; i++) {
       var m = catalog.brands[i].models.find(function (x) { return x.id === Number(id); });
-      if (m) return { id: m.id, name: m.name, brand: catalog.brands[i] };
+      if (m) return { id: m.id, name: m.name, brand: catalog.brands[i], category: m.category || "car" };
     }
     return null;
   }
@@ -435,8 +447,17 @@
   function isNewSince(it) {
     return !!(me && me.newSince && it.createdAt && new Date(it.createdAt).getTime() > new Date(me.newSince.since).getTime() && it.status === "active");
   }
+  // 🚚 / 🚜 toifalar
+  var CAT_UI = { car: { e: "🚗", t: "Yengil" }, truck: { e: "🚚", t: "Yuk" }, special: { e: "🚜", t: "Maxsus" } };
+  function catsOn() { return !!(catalog && catalog.catsOn); }
+  function brandsFor(cat) {
+    if (!cat) return catalog.brands;
+    return catalog.brands.map(function (b) { return { id: b.id, name: b.name, models: b.models.filter(function (m) { return (m.category || "car") === cat; }) }; }).filter(function (b) { return b.models.length; });
+  }
   function cardMeta(it) {
-    return [it.year, fmtKm(it.probeg), it.trans].filter(Boolean).join(" · ");
+    var c = it.category || "car";
+    var mil = c === "special" ? (it.hours != null ? fmtNum(it.hours) + " m/s" : "") : fmtKm(it.probeg);
+    return [c !== "car" ? CAT_UI[c].e + " " + it.year : it.year, mil, c === "truck" && it.capacity ? String(it.capacity).replace(".", ",") + " t" : it.trans].filter(Boolean).join(" · ");
   }
   function adCard(it, onFavChange, mini) {
     var heart = h("button", { type: "button", class: "heart", "aria-label": "Saqlash", "aria-pressed": it.isFav ? "true" : "false" }, [icon("heart", it.isFav)]);
@@ -467,7 +488,8 @@
     return h("div", { class: "card" + (mini ? " mini" : "") + (it.isPremium ? " is-premium" : it.isVip ? " is-vip" : ""), role: "link", tabindex: "0", onclick: function () { go("/ad/" + it.id); }, onkeydown: function (e) { if (e.key === "Enter") go("/ad/" + it.id); } }, [
       ph,
       h("div", { class: "info" }, [
-        h("div", { class: "price" }, [fmtPrice(it.status === "sold" && it.soldPrice ? it.soldPrice : it.price),
+        h("div", { class: "price" }, [it.status === "sold" && it.soldPrice ? fmtPrice(it.soldPrice) : adPrice(it),
+          it.priceUzs && it.status !== "sold" ? h("small", { class: "fx", text: "≈ " + fmtPrice(it.price) }) : null,
           it.savedFrom && it.savedDrop > 0 ? h("s", { class: "was", text: fmtNum(it.savedFrom) }) : it.priceDrop ? h("s", { class: "was", text: fmtNum(it.priceDrop.old) }) : null]),
         h("div", { class: "title", text: it.title }),
         h("div", { class: "meta", text: cardMeta(it) }),
@@ -493,12 +515,12 @@
   // 1. BOZOR (qidiruv)
   // =====================================================================
   var market = {
-    f: { q: "", brandId: null, modelId: null, minPrice: "", maxPrice: "", yearFrom: "", yearTo: "", region: "", trans: "", fuel: "", nasiya: false, urgent: false, sort: "new", deal: false, drop: false, today: false, transg: "", since: "" },
+    f: { q: "", brandId: null, modelId: null, minPrice: "", maxPrice: "", yearFrom: "", yearTo: "", region: "", trans: "", fuel: "", nasiya: false, urgent: false, sort: "new", deal: false, drop: false, today: false, transg: "", since: "", cat: "" },
     items: [], page: 0, pages: 1, total: 0, loading: false, loaded: false, scrollY: 0,
   };
   function marketParams(page) {
     var f = market.f, p = new URLSearchParams();
-    ["q", "brandId", "modelId", "minPrice", "maxPrice", "yearFrom", "yearTo", "region", "trans", "fuel", "sort", "transg", "since"].forEach(function (k) { if (f[k]) p.set(k, f[k]); });
+    ["q", "brandId", "modelId", "minPrice", "maxPrice", "yearFrom", "yearTo", "region", "trans", "fuel", "sort", "transg", "since", "cat"].forEach(function (k) { if (f[k]) p.set(k, f[k]); });
     if (f.nasiya) p.set("nasiya", "1");
     if (f.urgent) p.set("urgent", "1");
     if (f.deal) p.set("deal", "1");
@@ -569,7 +591,7 @@
       var crit = hasCriteria();
       if (!crit) {
         // Markalar
-        var bl = catalog.brands.slice(0, 9);
+        var bl = brandsFor(market.f.cat).slice(0, 9);
         extras.appendChild(h("div", { class: "brand-tiles", role: "group", "aria-label": "Marka" }, bl.map(function (b) {
           return h("button", { type: "button", class: "bt", onclick: function () { haptic("select"); market.f.brandId = b.id; market.f.modelId = null; refreshAll(); } }, [brandMark(b), h("span", { text: b.name })]);
         }).concat([h("button", { type: "button", class: "bt more", onclick: openBrands }, [h("i", { text: "+" }), h("span", { text: "Hammasi" })])])));
@@ -594,14 +616,16 @@
           })));
         }
         // 💎 Premium va VIP
-        if (premCache && premCache.length) {
+        // 🚚 toifa tanlangan bo'lsa — Premium ham shu toifadan
+        var premList = (premCache || []).filter(function (it) { return !market.f.cat || (it.category || "car") === market.f.cat; });
+        if (premList.length) {
           extras.appendChild(h("div", { class: "sec-row" }, [h("h3", { text: "💎 Premium e'lonlar" })]));
-          extras.appendChild(h("div", { class: "prem-row" }, premCache.map(function (it) {
+          extras.appendChild(h("div", { class: "prem-row" }, premList.map(function (it) {
             return h("button", { type: "button", class: "prem", onclick: function () { go("/ad/" + it.id); } }, [
               it.photo ? h("img", { src: it.photo.replace(/([?&])w=\d+/, "$1w=1080"), alt: it.title, loading: "lazy" }) : null,
               h("span", { class: "ov" }),
               h("span", { class: "tl" }, [h("span", { class: "tag " + (it.isPremium ? "tag-premium" : "tag-vip"), text: it.isPremium ? "💎 Premium" : "★ VIP" }), dealTag(it)]),
-              h("span", { class: "tx" }, [h("b", { text: fmtPrice(it.price) }), h("span", { text: [it.title, it.year, fmtKm(it.probeg)].filter(Boolean).join(" · ") })]),
+              h("span", { class: "tx" }, [h("b", { text: adPrice(it) }), h("span", { text: [it.title, it.year, fmtKm(it.probeg)].filter(Boolean).join(" · ") })]),
             ]);
           })));
         }
@@ -679,6 +703,21 @@
       ]));
       head.appendChild(sugBox);
 
+      // 🚚 / 🚜 Toifa: Hammasi · Yengil · Yuk · Maxsus (admin paneldan o'chirilsa — ko'rinmaydi)
+      if (catsOn()) {
+        var crow = h("div", { class: "chips scroll cat-row", role: "group", "aria-label": "Toifa" });
+        [["", "Hammasi"], ["car", "🚗 Yengil"], ["truck", "🚚 Yuk"], ["special", "🚜 Maxsus"]].forEach(function (c) {
+          var on = (market.f.cat || "") === c[0];
+          crow.appendChild(h("button", { type: "button", class: "chip" + (on ? " on" : ""), "aria-pressed": on ? "true" : "false", onclick: function () {
+            if (on) return; haptic("select"); market.f.cat = c[0];
+            // tanlangan marka shu toifada bo'lmasa — olib tashlanadi
+            if (market.f.brandId && c[0] && !brandsFor(c[0]).some(function (b) { return b.id === market.f.brandId; })) { market.f.brandId = null; market.f.modelId = null; }
+            refreshAll();
+          } }, [c[1]]));
+        });
+        head.appendChild(crow);
+      }
+
       // ⚡ Tez filtrlar
       var QUICK = [
         { k: "deal", t: "🔥 Arzon" }, { k: "drop", t: "📉 Narxi tushgan" }, { k: "today", t: "🆕 Bugungi" },
@@ -698,7 +737,7 @@
       head.appendChild(qrow);
       var b = market.f.brandId ? brandById(market.f.brandId) : null;
       if (b) {
-        var models = [{ id: null, name: "Barcha " + b.name }].concat(b.models);
+        var models = [{ id: null, name: "Barcha " + b.name }].concat(b.models.filter(function (m) { return !market.f.cat || (m.category || "car") === market.f.cat; }));
         var mrow = chipGroup(null, function () { return models; }, function (m) { return market.f.modelId === m.id; }, function (m) {
           market.f.modelId = m.id; refreshAll();
         }, { scroll: true, onSection: true, ariaLabel: "Model" });
@@ -881,7 +920,7 @@
       heart.addEventListener("click", toggleFav);
       var share = ad.channelUrl ? h("button", { type: "button", class: "share", "aria-label": "Ulashish", onclick: function () {
         logEvent("share_ad", { adId: ad.id });
-        openLink("https://t.me/share/url?url=" + encodeURIComponent(ad.channelUrl) + "&text=" + encodeURIComponent(ad.title + (ad.year ? ", " + ad.year : "") + " — " + fmtPrice(ad.price)));
+        openLink("https://t.me/share/url?url=" + encodeURIComponent(ad.channelUrl) + "&text=" + encodeURIComponent(ad.title + (ad.year ? ", " + ad.year : "") + " — " + adPrice(ad)));
       } }, [icon("share")]) : null;
       var canFav = ad.status === "active" && !ad.isOwner;
       if (share && !canFav) share.style.right = "12px";
@@ -890,7 +929,7 @@
         ad.status === "sold" ? h("div", { class: "sold-veil" }, [h("span", { text: "SOTILDI" })]) : null]));
 
       // Narx va nom
-      var priceText = ad.status === "sold" && ad.soldPrice ? fmtPrice(ad.soldPrice) : fmtPrice(ad.price);
+      var priceText = ad.status === "sold" && ad.soldPrice ? fmtPrice(ad.soldPrice) : (ad.priceUzs ? fmtUzs(ad.priceUzs) : fmtPrice(ad.price));
       var when = relDay(ad.createdAt);
       var badges = [];
       if (ad.isPremium) badges.push(h("span", { class: "badge premium", text: "💎 Premium e'lon" }));
@@ -902,7 +941,9 @@
       app.appendChild(h("div", { class: "ad-head" }, [
         h("div", { class: "ad-price" }, [priceText,
           ad.status === "sold" && ad.soldPrice && ad.soldPrice !== ad.price ? h("s", { text: fmtPrice(ad.price) }) : (ad.priceDrop ? h("s", { text: fmtPrice(ad.priceDrop.old) }) : null),
-          ad.priceDrop && ad.status === "active" ? h("span", { class: "drop-chip", text: "📉 −" + ad.priceDrop.pct + "%" }) : null]),
+          ad.priceDrop && ad.status === "active" ? h("span", { class: "drop-chip", text: "📉 −" + ad.priceDrop.pct + "%" }) : null,
+          // 💱 ikkinchi valyutada taxminiy qiymat
+          ad.status !== "sold" && fxRate() ? h("span", { class: "fx-line", text: ad.priceUzs ? "≈ " + fmtPrice(ad.price) : "≈ " + fmtUzs(Math.round(Number(digits(ad.price)) * fxRate() / 1e5) * 1e5, true) }) : null]),
         h("div", { class: "ad-title", text: ad.title + (ad.year ? ", " + ad.year : "") }),
         h("div", { class: "ad-sub" }, [
           ad.region ? plate(ad.region, true) : null,
@@ -916,7 +957,8 @@
       if (ad.market && ad.status === "active") app.appendChild(priceMeter(Number(digits(ad.price)), ad.market));
 
       // Asosiy ko'rsatkichlar
-      var tiles = [["calendar", "Yili", ad.year], ["gauge", "Probeg", fmtKm(ad.probeg)], ["gear", "Korobka", ad.trans], ["fuel", "Yoqilg'i", ad.fuel ? String(ad.fuel).replace(/\s*\+\s*/g, " + ") : ""]]
+      var tiles = [["calendar", "Yili", ad.year], (ad.category === "special" ? ["gauge", "Ishlagan", ad.hours != null ? fmtNum(ad.hours) + " moto-soat" : "—"] : ["gauge", "Probeg", fmtKm(ad.probeg)]), ["gear", "Korobka", ad.trans], ["fuel", "Yoqilg'i", ad.fuel ? String(ad.fuel).replace(/\s*\+\s*/g, " + ") : ""]]
+        .concat(ad.category === "truck" && ad.capacity ? [["gauge", "Yuk ko'tarish", String(ad.capacity).replace(".", ",") + " t"]] : [])
         .filter(function (t) { return t[2]; });
       app.appendChild(h("div", { class: "spec-row" }, tiles.map(function (t) { return h("div", { class: "sp" }, [h("span", { class: "k", text: t[1] }), h("b", { class: "v", text: t[2] })]); })));
       // Sotuvchi
@@ -1148,7 +1190,7 @@
     var S = {
       brandId: null, modelId: null, modelText: "", customModel: false, fullName: "",
       year: "", probeg: "", salon: false, probegSpecial: "", paint: "", color: "", colorCustom: "", trans: "", fuel: "",
-      price: "", phone: "", region: "", history: "", barter: "", nasiya: false, nasiyaTerms: "", offer: "", urgent: false,
+      price: "", currency: "USD", category: "car", capacity: "", hours: "", phone: "", region: "", history: "", barter: "", nasiya: false, nasiyaTerms: "", offer: "", urgent: false,
     };
     var photos = []; // { key, file, blob, url, token, ref, status, progress }
     var video = null;
@@ -1156,7 +1198,7 @@
     var submitting = false;
 
     if (isEdit) {
-      ["brandId", "modelId", "modelText", "customModel", "fullName", "year", "probeg", "salon", "probegSpecial", "paint", "color", "colorCustom", "trans", "fuel", "price", "phone", "region", "history", "barter", "nasiya", "nasiyaTerms", "offer"].forEach(function (k) { if (editAd[k] !== undefined && editAd[k] !== null) S[k] = editAd[k]; });
+      ["brandId", "modelId", "modelText", "customModel", "fullName", "year", "probeg", "salon", "probegSpecial", "paint", "color", "colorCustom", "trans", "fuel", "price", "currency", "category", "capacity", "hours", "phone", "region", "history", "barter", "nasiya", "nasiyaTerms", "offer"].forEach(function (k) { if (editAd[k] !== undefined && editAd[k] !== null) S[k] = editAd[k]; });
       photos = editAd.photos.map(function (p) { return { key: ++keySeq, ref: p.ref, url: p.url, status: "done", progress: 1 }; });
       if (editAd.hasVideo) video = { key: ++keySeq, old: true, status: "done" };
     } else {
@@ -1170,6 +1212,7 @@
     function touched() {
       if (!isEdit) { try { localStorage.setItem(draftKey(), JSON.stringify(S)); } catch (e) {} }
       updateSign();
+      renderFx();
       updateSections();
       setClosingConfirm(true);
       scheduleHint();
@@ -1196,7 +1239,7 @@
       el.innerHTML = "";
       if (!r) { el.hidden = true; return; }
       el.hidden = false;
-      var price = Number(digits(S.price)) || 0;
+      var price = formUsd();
       var diff = price ? Math.round((price - r.median) / r.median * 100) : null;
       var cls = "", head = "💡 Bozor narxi", text;
       if (diff === null) text = "Bunday mashinalar ~" + fmtNum(r.median) + " $ turadi.";
@@ -1253,12 +1296,40 @@
       var name = carName();
       refs.signCar.textContent = (name || "Mashinangiz") + (S.year ? ", " + S.year : "");
       refs.signCar.classList.toggle("empty-v", !name);
-      var p = fmtNum(S.price);
-      refs.signPrice.textContent = p ? p + " $" : "Narxi ... $";
+      var p = S.currency === "UZS" ? (digits(S.price) ? fmtUzs(formUzs(), true) : "") : (fmtNum(S.price) ? fmtNum(S.price) + " $" : "");
+      refs.signPrice.textContent = p || "Narxi ...";
       refs.signPrice.classList.toggle("empty-v", !p);
       var ph = fmtPhone(S.phone);
       refs.signPhone.textContent = ph || "+998 __ ___ __ __";
       refs.signPhone.classList.toggle("empty-v", !ph);
+    }
+    // 💱 Valyuta tugmasi: $ | so'm (admin «So'mda narx» ni o'chirsa — faqat $)
+    function formUsd() {
+      var n = Number(digits(S.price)) || 0;
+      if (S.currency !== "UZS") return n;
+      if (n && n < 100000) n *= 1e6; // «127» → 127 mln so'm
+      return fxRate() ? Math.round(n / fxRate()) : 0;
+    }
+    function formUzs() { var n = Number(digits(S.price)) || 0; if (n && n < 100000) n *= 1e6; return Math.round(n / 1000) * 1000; }
+    function renderFx() {
+      if (!refs.fx) return;
+      var on = S.currency === "UZS" && digits(S.price);
+      refs.fx.hidden = !on;
+      if (on) refs.fx.textContent = "≈ " + fmtNum(formUsd()) + " $ · kurs: 1 $ = " + fmtNum(Math.round(fxRate())) + " so'm. Kanalda ikkalasi ham ko'rinadi.";
+    }
+    function curToggle() {
+      if (!(catalog.fx && catalog.fx.on) && S.currency !== "UZS") return h("span", { text: "$" });
+      var box = h("span", { class: "cur-tg", role: "group", "aria-label": "Valyuta" });
+      [["USD", "$"], ["UZS", "so'm"]].forEach(function (c) {
+        box.appendChild(h("button", { type: "button", class: (S.currency || "USD") === c[0] ? "on" : "", "aria-pressed": (S.currency || "USD") === c[0] ? "true" : "false", text: c[1], onclick: function () {
+          if ((S.currency || "USD") === c[0]) return;
+          haptic("select"); S.currency = c[0]; S.price = "";
+          refs.priceInp.value = ""; refs.priceInp.placeholder = c[0] === "UZS" ? "Masalan: 127 000 000" : "Masalan: 8500"; refs.priceInp.maxLength = c[0] === "UZS" ? 15 : 7;
+          [].forEach.call(box.children, function (b) { var on = b.textContent === c[1]; b.className = on ? "on" : ""; b.setAttribute("aria-pressed", on ? "true" : "false"); });
+          setError(refs, "price", ""); renderFx(); if (hintData) renderHint(); updateSign(); touched(); refs.priceInp.focus();
+        } }));
+      });
+      return box;
     }
     function inp(key, attrs, errKey) { return textInput(S, key, attrs, function () { setError(refs, errKey || key, ""); touched(); }); }
     function ta(key, attrs) { return textArea(S, key, attrs, touched); }
@@ -1296,7 +1367,7 @@
         if (S.customModel) custom.appendChild(inp("modelText", { placeholder: b.name + " modelini yozing", maxlength: "60", autocomplete: "off", "aria-labelledby": "lbl-model" }, "model"));
       }
       modelField.appendChild(field(refs, "model", "Model", h("div", null, [
-        chips("model", function () { return b.models.concat([{ id: -1, name: "Ro'yxatda yo'q", dashed: true }]); },
+        chips("model", function () { return b.models.filter(function (m) { return !catsOn() || (m.category || "car") === (S.category || "car"); }).concat([{ id: -1, name: "Ro'yxatda yo'q", dashed: true }]); },
           function (x) { return x.id === -1 ? S.customModel : (!S.customModel && S.modelId === x.id); },
           function (x) {
             if (x.id === -1) { S.customModel = true; S.modelId = null; } else { S.customModel = false; S.modelId = x.id; }
@@ -1329,23 +1400,53 @@
         })]));
     }
     renderSpecials();
+    // 🚜 Maxsus texnika: probeg o'rniga moto-soat; 🚚 yuk mashinasi: yuk ko'tarish quvvati
+    var hoursInput = inp("hours", { inputmode: "numeric", placeholder: "9400", maxlength: "6", autocomplete: "off" }, "year");
+    var probegWrap = h("div", null, [h("span", { class: "label", id: "lbl-probeg", text: "Probeg" }), h("div", { class: "input-suffix" }, [probegInput, h("span", { text: "km" })])]);
+    var hoursWrap = h("div", null, [h("span", { class: "label", id: "lbl-hours", text: "Ishlagan (moto-soat)" }), h("div", { class: "input-suffix" }, [hoursInput, h("span", { text: "soat" })])]);
     var yearRow = h("div", { class: "field" }, [h("div", { class: "row2" }, [
       h("div", null, [h("span", { class: "label", id: "lbl-year", text: "Yili" }), selectBox(S, "year", yearOptions(), "Tanlang", function () { setError(refs, "year", ""); touched(); })]),
-      h("div", null, [h("span", { class: "label", id: "lbl-probeg", text: "Probeg" }), h("div", { class: "input-suffix" }, [probegInput, h("span", { text: "km" })])]),
+      probegWrap, hoursWrap,
     ]), h("p", { class: "error" })]);
     refs.f_year = yearRow;
+    var capField = field(refs, "capacity", "Yuk ko'tarish quvvati", h("div", { class: "input-suffix" }, [inp("capacity", { inputmode: "decimal", placeholder: "Masalan: 5", maxlength: "5", autocomplete: "off" }), h("span", { text: "tonna" })]), "Ixtiyoriy");
+    var salonBox = h("div", { class: "field" }, [salonRow]);
+    function syncCategory() {
+      var c = catsOn() ? (S.category || "car") : "car";
+      probegWrap.hidden = c === "special"; hoursWrap.hidden = c !== "special";
+      capField.hidden = c !== "truck"; specialsBox.hidden = c === "special";
+    }
+    // Toifa tanlovi (birinchi qator)
+    var brandSlot = h("div", { class: "slot" });
+    function renderBrandField() {
+      brandSlot.innerHTML = "";
+      brandSlot.appendChild(field(refs, "brand", catsOn() && S.category && S.category !== "car" ? "Marka" : "Marka", chips("brand", function () { return brandsFor(catsOn() ? S.category || "car" : "").concat([{ id: 0, name: "Boshqa marka", dashed: true }]); },
+        function (b) { return S.brandId === b.id; },
+        function (b) { if (S.brandId !== b.id) { S.modelId = null; S.customModel = false; S.modelText = ""; } S.brandId = b.id; renderModelField(); }, { collapse: 9 })));
+    }
+    var catField = catsOn() ? field(refs, "category", "Toifa", chips("category", function () { return [{ id: "car", name: "🚗 Yengil avtomobil" }, { id: "truck", name: "🚚 Yuk mashinasi" }, { id: "special", name: "🚜 Maxsus texnika" }]; },
+      function (x) { return (S.category || "car") === x.id; },
+      function (x) {
+        if ((S.category || "car") === x.id) return;
+        S.category = x.id;
+        if (S.brandId > 0 && !brandsFor(x.id).some(function (b) { return b.id === S.brandId; })) { S.brandId = null; S.modelId = null; S.customModel = false; }
+        else if (S.modelId) { var mm = modelById(S.modelId); if (mm && (mm.category || "car") !== x.id) S.modelId = null; }
+        renderBrandField(); renderModelField(); syncCategory();
+      })) : null;
 
     app.appendChild(secTitle(1, "Mashina"));
     app.appendChild(h("div", { class: "group" }, [
-      field(refs, "brand", "Marka", chips("brand", function () { return catalog.brands.concat([{ id: 0, name: "Boshqa marka", dashed: true }]); },
-        function (b) { return S.brandId === b.id; },
-        function (b) { if (S.brandId !== b.id) { S.modelId = null; S.customModel = false; S.modelText = ""; } S.brandId = b.id; renderModelField(); }, { collapse: 9 })),
+      catField,
+      brandSlot,
       modelField,
       yearRow,
-      h("div", { class: "field" }, [salonRow]),
+      capField,
+      salonBox,
       specialsBox,
     ]));
+    renderBrandField();
     renderModelField();
+    syncCategory();
 
     // --- Holati ---
     var opts = catalog.options;
@@ -1372,7 +1473,8 @@
     // --- Narx va aloqa ---
     app.appendChild(secTitle(3, "Narx va aloqa"));
     app.appendChild(h("div", { class: "group" }, [
-      field(refs, "price", "Narxi", h("div", { class: "input-suffix" }, [inp("price", { inputmode: "numeric", placeholder: "Masalan: 8500", maxlength: "7", autocomplete: "off" }), h("span", { text: "$" })])),
+      field(refs, "price", "Narxi", h("div", { class: "input-suffix cur-wrap" }, [(refs.priceInp = inp("price", { inputmode: "numeric", placeholder: S.currency === "UZS" ? "Masalan: 127 000 000" : "Masalan: 8500", maxlength: S.currency === "UZS" ? "15" : "7", autocomplete: "off" })), curToggle()])),
+      (refs.fx = h("div", { class: "fx-hint", hidden: true, "aria-live": "polite" })),
       (refs.hint = h("div", { class: "price-hint", hidden: true, "aria-live": "polite" })),
       field(refs, "phone", "Telefon", inp("phone", { type: "tel", inputmode: "tel", placeholder: "90 123 45 67", maxlength: "28", autocomplete: "tel" }), "Xaridorlar shu raqamga qo'ng'iroq qiladi."),
       field(refs, "region", "Viloyat", selectBox(S, "region", opts.regions, "Tanlang", function () { setError(refs, "region", ""); touched(); })),
@@ -1531,16 +1633,17 @@
       else if (S.brandId > 0 && !S.modelId && !(S.customModel && S.modelText.trim())) errs.model = S.customModel ? "Model nomini yozing." : "Modelni tanlang.";
       var yp = [];
       if (!S.year) yp.push("yilini tanlang");
-      if (!S.salon && !S.probegSpecial && !digits(S.probeg)) yp.push("probegni yozing yoki «Yangi, salondan» ni yoqing");
+      if ((S.category || "car") !== "special" && !S.salon && !S.probegSpecial && !digits(S.probeg)) yp.push("probegni yozing yoki «Yangi, salondan» ni yoqing");
+      if (S.category === "truck" && S.capacity && !(parseFloat(String(S.capacity).replace(",", ".")) > 0)) errs.capacity = "Tonnada raqam bilan yozing, masalan 5.";
       if (yp.length) errs.year = yp.join(", ").replace(/^./, function (c) { return c.toUpperCase(); }) + ".";
       if (!S.paint) errs.paint = "Kraska holatini tanlang.";
       if (!S.color || (S.color === "__other" && !S.colorCustom.trim())) errs.color = "Rangini tanlang.";
       if (!S.trans) errs.trans = "Korobka turini tanlang.";
       if (!S.fuel) errs.fuel = "Yoqilg'i turini tanlang.";
-      var price = Number(digits(S.price));
-      if (!price) errs.price = "Narxni yozing.";
-      else if (price < 300) errs.price = "Narx juda past. Dollarda yozing, masalan 8500.";
-      else if (price > 500000) errs.price = "Narx juda baland. Real narxni dollarda yozing.";
+      var price = formUsd();
+      if (!digits(S.price)) errs.price = "Narxni yozing.";
+      else if (price < 300) errs.price = S.currency === "UZS" ? "Narx juda past. So'mda to'liq yozing, masalan 127 000 000." : "Narx juda past. Dollarda yozing, masalan 8500.";
+      else if (price > 500000) errs.price = "Narx juda baland. Real narxni yozing.";
       var ph = phone9(S.phone);
       if (ph.length !== 9) errs.phone = "Raqamni to'liq yozing, masalan 90 123 45 67.";
       if (!S.region) errs.region = "Viloyatni tanlang.";
@@ -1551,7 +1654,7 @@
       return errs;
     }
     function showErrors(errs) {
-      ["brand", "model", "year", "paint", "color", "trans", "fuel", "price", "phone", "region", "photos", "video", "receipt"].forEach(function (k) { setError(refs, k, errs[k] || ""); });
+      ["brand", "model", "year", "capacity", "paint", "color", "trans", "fuel", "price", "phone", "region", "photos", "video", "receipt"].forEach(function (k) { setError(refs, k, errs[k] || ""); });
       var first = app.querySelector(".field.invalid");
       if (first) first.scrollIntoView({ behavior: "smooth", block: "center" });
     }
@@ -1564,8 +1667,9 @@
       return {
         brandId: S.brandId, modelId: S.customModel ? null : S.modelId, modelText: S.customModel ? S.modelText : "",
         fullName: S.fullName, year: S.year, salon: S.salon, probegSpecial: S.salon ? "" : S.probegSpecial, probeg: S.probeg,
+        category: catsOn() ? S.category || "car" : "car", hours: S.category === "special" ? S.hours : "", capacity: S.category === "truck" ? S.capacity : "",
         paint: S.paint, color: S.color === "__other" ? S.colorCustom : S.color, trans: S.trans, fuel: S.fuel,
-        price: S.price, phone: S.phone, region: S.region, history: S.history, barter: S.barter,
+        price: S.currency === "UZS" ? String(formUzs()) : S.price, currency: S.currency === "UZS" ? "UZS" : "USD", phone: S.phone, region: S.region, history: S.history, barter: S.barter,
         nasiya: S.nasiya, nasiyaTerms: S.nasiyaTerms, offer: S.offer, urgent: S.urgent,
         photos: photos.map(function (p) { return p.ref || p.token; }),
         video: video ? (video.old ? "old" : video.token) : null,
@@ -1701,7 +1805,7 @@
         r.items.forEach(function (it) {
           list.appendChild(h("button", { type: "button", class: "my-row", onclick: function () { go(it.status === "active" ? "/my/ad/" + it.id : "/ad/" + it.id); } }, [
             it.photo ? h("img", { src: it.photo, alt: "" }) : h("span", { class: "noimg" }),
-            h("span", { class: "body" }, [h("div", { class: "t", text: it.title + (it.year ? ", " + it.year : "") }), h("div", { class: "p", text: fmtPrice(it.price) }), statsLine(it), votesLine(it), statusPill(it)]),
+            h("span", { class: "body" }, [h("div", { class: "t", text: it.title + (it.year ? ", " + it.year : "") }), h("div", { class: "p", text: adPrice(it) }), statsLine(it), votesLine(it), statusPill(it)]),
             h("span", { class: "chev" }, [icon("chev")]),
           ]));
         });
@@ -1964,7 +2068,7 @@
         if (!it) { app.appendChild(messageScreen("E'lon topilmadi", "Bu e'lon o'chirilgan yoki sizga tegishli emas.")); return; }
         app.appendChild(h("div", { class: "list", style: "margin-top:4px" }, [h("button", { type: "button", class: "my-row", onclick: function () { go("/ad/" + id); } }, [
           it.photo ? h("img", { src: it.photo, alt: "" }) : h("span", { class: "noimg" }),
-          h("span", { class: "body" }, [h("div", { class: "t", text: it.title + (it.year ? ", " + it.year : "") }), h("div", { class: "p", text: fmtPrice(it.price) }), statsLine(it), votesLine(it), statusPill(it)]),
+          h("span", { class: "body" }, [h("div", { class: "t", text: it.title + (it.year ? ", " + it.year : "") }), h("div", { class: "p", text: adPrice(it) }), statsLine(it), votesLine(it), statusPill(it)]),
           h("span", { class: "chev" }, [icon("chev")]),
         ])]));
         if (it.stats && it.status === "active") {
@@ -2006,7 +2110,7 @@
         function soldSheet() {
           var st = { price: "" };
           function send(withPrice) {
-            api("/api/my/ads/" + id + "/sold", { json: { price: withPrice ? digits(st.price) : null } }).then(function (res) {
+            api("/api/my/ads/" + id + "/sold", { json: { price: withPrice ? String(st.price || "").trim() : null } }).then(function (res) {
               if (!res.ok) return toast(res.error || "Xatolik");
               closeSheet(); haptic("success");
               toast("So'rov adminga yuborildi. Tasdiqlangach kanalda belgilanadi.");
@@ -2014,7 +2118,7 @@
           }
           openSheet("Mashina qanchaga sotildi?", [
             h("p", { class: "page-sub", text: "Real sotuv narxi boshqa sotuvchilarga bozor narxini bilishda yordam beradi. Aytish shart emas." }),
-            h("div", { class: "group" }, [h("div", { class: "field" }, [h("span", { class: "label", id: "lbl-soldp", text: "Sotilgan narx, $" }), textInput(st, "price", { inputmode: "numeric", placeholder: "Masalan: " + digits(it.price), "aria-labelledby": "lbl-soldp" })])]),
+            h("div", { class: "group" }, [h("div", { class: "field" }, [h("span", { class: "label", id: "lbl-soldp", text: "Sotilgan narx ($ yoki so'm)" }), textInput(st, "price", { inputmode: "numeric", placeholder: "Masalan: " + digits(it.price), "aria-labelledby": "lbl-soldp" })])]),
             h("div", { class: "actions" }, [
               h("button", { type: "button", class: "btn", text: "Yuborish", onclick: function () { if (!digits(st.price)) return toast("Narxni yozing yoki «Narxsiz yuborish» ni bosing"); send(true); } }),
               h("button", { type: "button", class: "btn ghost", text: "Narxsiz yuborish", onclick: function () { send(false); } }),
@@ -2024,8 +2128,8 @@
         function priceSheet() {
           var st = { price: "" };
           openSheet("Yangi narx", [
-            h("p", { class: "page-sub", text: "Hozirgi narx: " + fmtPrice(it.price) + ". Kanaldagi e'lon darhol yangilanadi." }),
-            h("div", { class: "group" }, [h("div", { class: "field" }, [h("span", { class: "label", id: "lbl-newp", text: "Yangi narx, $" }), textInput(st, "price", { inputmode: "numeric", placeholder: "Masalan: 8200", "aria-labelledby": "lbl-newp" })])]),
+            h("p", { class: "page-sub", text: "Hozirgi narx: " + adPrice(it) + ". Kanaldagi e'lon darhol yangilanadi." }),
+            h("div", { class: "group" }, [h("div", { class: "field" }, [h("span", { class: "label", id: "lbl-newp", text: it.priceUzs ? "Yangi narx, so'm" : "Yangi narx, $" }), textInput(st, "price", { inputmode: "numeric", placeholder: it.priceUzs ? "Masalan: 120 mln" : "Masalan: 8200", "aria-labelledby": "lbl-newp" })])]),
             h("div", { class: "actions" }, [h("button", { type: "button", class: "btn", text: "Narxni o'zgartirish", onclick: function (e) {
               var btn = e.currentTarget; btn.disabled = true; btn.textContent = "Kanal yangilanmoqda...";
               api("/api/my/ads/" + id + "/price", { json: { price: st.price } }).then(function (res) {
@@ -3769,9 +3873,13 @@
       if (!startApplied) {
         startApplied = true;
         var target = startRoute(startParam);
-        if (target && (location.hash.slice(1) || "/") === "/") location.replace("#" + target);
+        // Telegram ilovani ochganda manzilga «#tgWebAppData=…» qo'shadi — bu ham bosh sahifa hisoblanadi
+        // (avval faqat «/» tekshirilardi, shuning uchun kanal postidagi «Ilovada ochish» e'lonni ochmay, bosh sahifaga tushardi)
+        var curHash = location.hash.slice(1);
+        var atHome = !curHash || curHash === "/" || curHash.charAt(0) !== "/";
+        if (target && atHome) location.replace("#" + target);
         // Birinchi marta: kim sifatida keldi (sotib olaman / sotaman) — bir marta so'raladi
-        else if (!target && !m.role && !m.isAdmin && (location.hash.slice(1) || "/") === "/") location.replace("#/welcome");
+        else if (!target && !m.role && !m.isAdmin && atHome) location.replace("#/welcome");
       }
       if (!window.__routerOn) { window.__routerOn = true; window.addEventListener("hashchange", render); }
       render();

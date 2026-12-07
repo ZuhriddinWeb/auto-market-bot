@@ -51,7 +51,7 @@ const UPLOAD_TTL_MS = 3 * 60 * 60 * 1000;   // yuklangan fayl 3 soat ichida ishl
 const UPLOADS_PER_WINDOW = 30;              // bitta foydalanuvchi 30 daqiqada eng ko'pi 30 ta fayl
 const UPLOAD_WINDOW_MS = 30 * 60 * 1000;
 const PAGE_SIZE = 20;
-const PHOTO_CACHE_MAX = 60;
+const PHOTO_CACHE_MAX = 60; // 💸 Railway RAM tejash (400 edi) — kattalashtirilmasin
 const STATIC_FILES = {
   "/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/app.css": "app.css",
   // Shriftlar o'zimizda (Google Fonts'ga bog'liq emas — sekin internetda ham tez ochiladi)
@@ -260,6 +260,7 @@ function startWebApp(deps) {
     const photos = photoList(ad);
     return {
       id: ad.id, title: ad.carDetails, price: digits(ad.price), year: String(ad.year || ""),
+      priceUzs: ad.price_uzs ? Number(ad.price_uzs) : null, // 💱 so'mda kiritilgan bo'lsa
       probeg: ad.probeg, region: ad.region, trans: ad.transmission, fuel: ad.fuel,
       photo: photos.length ? photoUrl(ad.id, 0, 480) : null, photosCount: photos.length,
       badge: badges ? badges.get(ad.id) || null : null,
@@ -268,6 +269,7 @@ function startWebApp(deps) {
       status: ad.status, soldPrice: ad.sold_price ? digits(ad.sold_price) : null,
       createdAt: ad.created_at, channelUrl: channelLink(ad),
       modelId: ad.model_id || null, brandId: ad.brand_id || null,
+      category: ad.category || "car", capacity: ad.capacity || null, hours: ad.hours != null ? Number(ad.hours) : null, // 🚚 / 🚜
       ...promoFlags(ad),
     };
   }
@@ -319,6 +321,8 @@ function startWebApp(deps) {
     const opts = catalog.AD_OPTIONS;
     const logParts = []; // admin log uchun qisqa tavsif
     const region = q.get("region"); if (region && opts.regions.includes(region)) { where.push("region = ?"); params.push(region); logParts.push(region); }
+    // 🚚 / 🚜 Toifa filtri
+    const cat = q.get("cat"); if (cat && catalog.CATEGORIES && catalog.CATEGORIES[cat]) { where.push("category = ?"); params.push(cat); logParts.push(catalog.CATEGORIES[cat].short); }
     const trans = q.get("trans"); if (trans && opts.transmissions.includes(trans)) { where.push("transmission = ?"); params.push(trans); logParts.push(trans); }
     const fuel = q.get("fuel"); if (fuel && opts.fuels.includes(fuel)) { where.push("fuel = ?"); params.push(fuel); logParts.push(fuel); }
     if (q.get("nasiya") === "1") { where.push("nasiya IS NOT NULL AND nasiya <> 'Yo''q'"); logParts.push("nasiyaga"); }
@@ -655,7 +659,23 @@ function startWebApp(deps) {
     if (!year || year < 1985 || year > maxYear) return err("Yilini to'g'ri tanlang.");
     ad.year = String(year);
 
-    if (body.salon) {
+    // 🚚 / 🚜 Toifa: katalogdagi model bo'lsa — modeldan, aks holda tanlangani
+    const CATS = catalog.CATEGORIES || { car: 1 };
+    ad.category = ad.model_id && catalog.categoryOfModel ? catalog.categoryOfModel(ad.model_id) || "car" : (CATS[body.category] ? body.category : "car");
+    ad.capacity = null; ad.hours = null;
+    if (ad.category === "truck" && body.capacity) {
+      const t = parseFloat(String(body.capacity).replace(",", "."));
+      if (!(t > 0 && t <= 100)) return err("Yuk ko'tarish quvvatini tonnada yozing (masalan: 5).");
+      ad.capacity = String(Math.round(t * 10) / 10);
+    }
+
+    if (ad.category === "special") {
+      // Maxsus texnika: probeg o'rniga moto-soat (ixtiyoriy)
+      const hrs = parseInt(String(body.hours || "").replace(/\D/g, ""), 10);
+      if (body.hours && !(hrs >= 0 && hrs < 200000)) return err("Moto-soatni raqam bilan yozing (masalan: 9400).");
+      ad.hours = body.hours ? hrs : null;
+      ad.probeg = body.salon || hrs === 0 ? "Salon" : "Ko'rsatilmagan";
+    } else if (body.salon) {
       ad.probeg = "Salon";
     } else if (body.probegSpecial && opts.probegs && opts.probegs.includes(body.probegSpecial)) {
       ad.probeg = body.probegSpecial; // admin qo'shgan variant, masalan «Noma'lum»
@@ -675,9 +695,11 @@ function startWebApp(deps) {
     if (!opts.fuels.includes(body.fuel)) return err("Yoqilg'i turini tanlang.");
     ad.fuel = body.fuel;
 
-    const price = parseAdPrice(body.price);
+    // 💱 Narx: dollarda yoki so'mda (body.currency: "USD" | "UZS")
+    const price = parseAdPrice(body.price, body.currency === "UZS" ? "UZS" : "USD");
     if (price.error) return err(stripHtml(price.error));
     ad.price = price.value;
+    ad.price_uzs = price.uzs || null;
 
     const phone = normalizePhone(body.phone);
     if (!phone) return err("Telefon raqamni to'g'ri kiriting (masalan: 90 123 45 67).");
@@ -811,7 +833,7 @@ function startWebApp(deps) {
         probeg: ad.probeg === "Salon" || (opts.probegs || []).includes(ad.probeg) ? "" : digits(ad.probeg),
         paint: opts.paints.includes(ad.paint) ? ad.paint : "",
         color: opts.colors.includes(ad.color) ? ad.color : (ad.color ? "__other" : ""), colorCustom: opts.colors.includes(ad.color) ? "" : (ad.color || ""),
-        trans: ad.transmission, fuel: ad.fuel, price: digits(ad.price), phone: String(ad.phone || "").replace(/^998/, ""),
+        trans: ad.transmission, fuel: ad.fuel, price: ad.price_uzs ? String(ad.price_uzs) : digits(ad.price), currency: ad.price_uzs ? "UZS" : "USD", category: ad.category || "car", capacity: ad.capacity || "", hours: ad.hours != null ? String(ad.hours) : "", phone: String(ad.phone || "").replace(/^998/, ""),
         region: ad.region, history: ad.history && ad.history !== "Ko'rsatilmagan" ? ad.history : "",
         barter: ad.barter && ad.barter !== "Yo'q" ? ad.barter : "",
         nasiya: !!(ad.nasiya && ad.nasiya !== "Yo'q"), nasiyaTerms: ad.nasiya && !["Yo'q", "Bor (shartlari kelishiladi)"].includes(ad.nasiya) ? ad.nasiya : "",
@@ -1155,7 +1177,7 @@ function startWebApp(deps) {
         buf = Buffer.from(resp.data);
         if (sharp) { try { buf = await sharp(buf).rotate().resize({ width: 960, withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer(); } catch (e) {} }
         salonMediaCache.set(id, buf);
-        if (salonMediaCache.size > 60) salonMediaCache.delete(salonMediaCache.keys().next().value);
+        if (salonMediaCache.size > 15) /* 💸 RAM tejash (60 edi) */ salonMediaCache.delete(salonMediaCache.keys().next().value);
       }
       res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=86400", "Content-Length": buf.length });
       return res.end(buf);
@@ -1408,7 +1430,7 @@ function startWebApp(deps) {
         buf = Buffer.from(resp.data);
         if (sharp) { try { buf = await sharp(buf).rotate().resize({ width: w, withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer(); } catch (e) {} }
         adminFileCache.set(key, buf);
-        if (adminFileCache.size > 150) adminFileCache.delete(adminFileCache.keys().next().value);
+        if (adminFileCache.size > 20) /* 💸 RAM tejash (150 edi) */ adminFileCache.delete(adminFileCache.keys().next().value);
       } catch (e) { res.writeHead(404); return res.end(); }
     }
     res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400", "Content-Length": buf.length });
@@ -1695,7 +1717,9 @@ function startWebApp(deps) {
       if (req.method === "GET" && p === "/health") { res.writeHead(200, { "Content-Type": "text/plain" }); return res.end("ok"); }
       if (req.method === "GET" && p === "/api/catalog") {
         const year = new Date().getFullYear();
-        return sendJson(res, 200, { ok: true, brands: catalog.get().brands, options: catalog.AD_OPTIONS, years: { min: 1985, max: year + 1 }, logos: brandLogos() });
+        return sendJson(res, 200, { ok: true, brands: catalog.get().brands, options: catalog.AD_OPTIONS, years: { min: 1985, max: year + 1 }, logos: brandLogos(),
+          fx: deps.currency ? { rate: deps.currency.rate(), on: deps.currency.enabled() } : { rate: 0, on: false },
+          catsOn: deps.catsOn ? deps.catsOn() : false });
       }
       const pm = req.method === "GET" && p.match(/^\/api\/photo\/(\d+)\/(\d)$/);
       if (pm) return await handlePhoto(req, res, int(pm[1]), int(pm[2]), url);

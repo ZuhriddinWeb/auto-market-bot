@@ -68,7 +68,8 @@ function parseAd(text, matchModel, now = new Date()) {
     if (!out.price && !isPhoneLine && (/\$|narx|нарх|цена|dollar|долл|(?:^|\s)u\.e\b|у\.е/i.test(l.raw) || /narx|tsena|dollar/.test(low))) {
       let v = readNumber(val);
       if (/ming|минг|тыс|k\b/.test(low) && v > 0 && v < 1000) v *= 1000;
-      if (/so'?m|сум|sum\b|mln|млн/.test(low) && !/\$/.test(l.raw)) out.currency = "som";
+      // 💱 So'mda yozilgan («127 mln», «127 000 000 so'm») — createImporter kurs bo'yicha dollarga aylantiradi
+      if ((/so'?m|сум|sum\b|mln|млн/.test(low) && !/\$/.test(l.raw)) || (!/\$/.test(l.raw) && v >= 5000000)) { out.currency = "som"; out.priceRaw = l.lat; }
       else if (v >= 100) out.price = Math.round(v);
       if (/kami bor|kamida bor|torg|торг|kelishamiz|kelishiladi|келиш/.test(low)) out.bargain = true;
       continue;
@@ -155,7 +156,7 @@ function checkFields(p, photos, now = new Date()) {
 const FIELDS = {
   model: { t: "🚗 Model", ask: "Model nomini yozing (masalan: <code>Nexia 3</code> yoki <code>Chevrolet Cobalt</code>)" },
   year: { t: "📅 Yil", ask: "Yilini yozing (masalan: <code>2019</code>)" },
-  price: { t: "💰 Narx", ask: "Narxini dollarda yozing (masalan: <code>9500</code>)" },
+  price: { t: "💰 Narx", ask: "Narxini yozing: dollarda (masalan: <code>9500</code>) yoki so'mda (masalan: <code>127 mln</code>)" },
   probeg: { t: "👣 Probeg", ask: "Probegni km da yozing (masalan: <code>85000</code>) yoki <code>Salon</code>" },
   phone: { t: "☎️ Tel", ask: "Telefon raqamini yozing (masalan: <code>+998901234567</code>)" },
   color: { t: "🎨 Rang", ask: "Rangini yozing (masalan: <code>Oq</code>)" },
@@ -177,8 +178,15 @@ function createImporter(d) {
     const hit = catalog.matchCarDetails(s);
     if (!hit || !hit.modelId) return null;
     const m = catalog.modelById(hit.modelId);
-    return m ? { brandId: m.brandId, modelId: m.id, name: catalog.carName(m.brandName, m.name) } : null;
+    return m ? { brandId: m.brandId, modelId: m.id, name: catalog.carName(m.brandName, m.name), category: m.category || "car" } : null;
   };
+  // 💱 so'mdagi narxni kurs bo'yicha o'qish (index.js dagi parseAdPrice bilan bir xil qoida)
+  function fixSom(p) {
+    if (p.currency !== "som" || !d.parsePrice || !p.priceRaw) return;
+    const r = d.parsePrice(p.priceRaw, "UZS");
+    if (!r.error && r.uzs) { p.price = Number(r.value); p.price_uzs = r.uzs; p.currency = null; }
+  }
+  const CATS = catalog.CATEGORIES || { car: { emoji: "🚗", name: "Yengil avtomobil" } };
   // Tanlov ro'yxatlari — botdagi e'lon berish bilan bir xil (admin paneldagi «Katalog → variantlar» dan; o'zgarsa shu yerda ham o'zgaradi)
   // value: maydonga yoziladigan qiymat, label: tugmadagi yozuv. type: true — «✍️ Yozib kiritish» ham bo'ladi
   const fmtK = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
@@ -239,10 +247,11 @@ function createImporter(d) {
     const p = dr.p, chk = checkFields(p, dr.photos);
     const v = (x, empty = "❓ topilmadi") => (x ? esc(String(x)) : `<i>${empty}</i>`);
     let t = `📥 <b>Import</b> · ${esc(dr.src.name)}${dr.src.link ? ` · <a href="${dr.src.link}">manba</a>` : ""}\n\n`;
-    t += `🚗 <b>${p.model ? esc(p.model.name) : "<i>❓ model topilmadi</i>"}</b>\n`;
+    const cat = p.model && CATS[p.model.category] ? p.model.category : "car";
+    t += `${CATS[cat].emoji} <b>${p.model ? esc(p.model.name) : "<i>❓ model topilmadi</i>"}</b>${cat !== "car" ? ` · ${CATS[cat].name}` : ""}\n`;
     t += `📅 Yili: ${v(p.year)}\n👣 Probeg: ${p.probeg ? (p.probeg === "Salon" ? "Salon" : formatNum(p.probeg) + " km") : "<i>—</i>"}\n`;
     t += `💎 Kraska: ${v(p.paint, "—")} · 🎨 ${v(p.color, "—")}\n⚙️ ${v(p.trans, "karobka —")} · ⛽ ${v(p.fuel, "—")}\n`;
-    t += `💰 Narxi: ${p.price ? `<b>${formatNum(p.price)}$</b>${p.bargain ? " (kelishiladi)" : ""}` : "<i>❓ topilmadi</i>"}\n`;
+    t += `💰 Narxi: ${p.price ? `<b>${p.price_uzs ? `${formatNum(p.price_uzs)} so'm</b> (≈ ${formatNum(p.price)}$)` : `${formatNum(p.price)}$</b>`}${p.bargain ? " (kelishiladi)" : ""}` : "<i>❓ topilmadi</i>"}\n`;
     t += `☎️ ${p.phone ? "+" + p.phone : "<i>❓ telefon topilmadi</i>"}\n🚩 ${v(p.region)}\n📸 ${dr.photos.length} ta rasm\n`;
     const warns = [...(await duplicates(dr))];
     if (p.model && p.price && p.year) { try { warns.push(...(await kanal.adWarnings(adOf(dr))).filter((w) => !/rasm takrori|akkauntda/.test(w.text))); } catch (e) {} }
@@ -280,7 +289,8 @@ function createImporter(d) {
     const text = first.caption || first.text || "";
     const photos = msgs.filter((m) => m.photo).map((m) => m.photo[m.photo.length - 1].file_id).slice(0, 10);
     const video = (msgs.find((m) => m.video) || {}).video;
-    const dr = { id: ++seq, p: parseAd(text, matchModel), brandGuess: guessBrand(text), photos, videoId: video ? video.file_id : null, src: originOf(first), at: Date.now() };
+    const parsed = parseAd(text, matchModel); fixSom(parsed);
+    const dr = { id: ++seq, p: parsed, brandGuess: guessBrand(text), photos, videoId: video ? video.file_id : null, src: originOf(first), at: Date.now() };
     drafts.set(dr.id, dr);
     for (const [k, v] of drafts) if (Date.now() - v.at > 24 * 3600e3) drafts.delete(k);
     await showCard(dr, false);
@@ -318,7 +328,14 @@ function createImporter(d) {
       p.model = m;
     }
     else if (field === "year") { const y = parseInt(val, 10); if (!(y >= 1980 && y <= new Date().getFullYear() + 1)) return ctx.reply("❗️ Yil 1980 dan hozirgacha bo'lsin."); p.year = y; }
-    else if (field === "price") { let v = readNumber(val); if (/ming|k\b/i.test(val) && v < 1000) v *= 1000; if (!(v >= 300 && v <= 500000)) return ctx.reply("❗️ Narxni dollarda yozing (300 dan 500 000 gacha)."); p.price = Math.round(v); p.currency = null; }
+    else if (field === "price") {
+      if (d.parsePrice) {
+        // 💱 dollarda yoki so'mda: «9500», «127 mln», «127 000 000 so'm»
+        const r = d.parsePrice(val, p.price_uzs ? "UZS" : "USD");
+        if (r.error) return ctx.reply(r.error.replace(/<[^>]*>/g, ""));
+        p.price = Number(r.value); p.price_uzs = r.uzs || null; p.currency = null;
+      } else { let v = readNumber(val); if (/ming|k\b/i.test(val) && v < 1000) v *= 1000; if (!(v >= 300 && v <= 500000)) return ctx.reply("❗️ Narxni dollarda yozing (300 dan 500 000 gacha)."); p.price = Math.round(v); p.currency = null; }
+    }
     else if (field === "probeg") { if (/salon/i.test(val)) p.probeg = "Salon"; else { let v = readNumber(val); if (v > 0 && v < 1000) v *= 1000; if (!v) return ctx.reply("❗️ Probegni raqamda yozing."); p.probeg = String(Math.round(v)); } }
     else if (field === "phone") { const dg = val.replace(/\D/g, ""); const ph = dg.length === 9 ? "998" + dg : dg; if (!/^998\d{9}$/.test(ph)) return ctx.reply("❗️ Raqam +998 XX XXX XX XX ko'rinishida bo'lsin."); p.phone = ph; }
     else if (field === "color") p.color = cap(val).slice(0, 40);
@@ -388,7 +405,7 @@ function createImporter(d) {
     if (!own(ctx)) return ctx.answerCallbackQuery().catch(() => {});
     const dr = drafts.get(Number(ctx.match[1])), m = catalog.modelById(ctx.match[2]);
     if (!dr || !m) return ctx.answerCallbackQuery({ text: "Topilmadi", show_alert: true }).catch(() => {});
-    dr.p.model = { brandId: m.brandId, modelId: m.id, name: catalog.carName(m.brandName, m.name) };
+    dr.p.model = { brandId: m.brandId, modelId: m.id, name: catalog.carName(m.brandName, m.name), category: m.category || "car" };
     editing = null;
     await ctx.answerCallbackQuery({ text: "✅ " + dr.p.model.name }).catch(() => {});
     // Karta xabari bo'lmasa (masalan, «topilmadi» javobidan tanlangan) — kartani yangilash
@@ -481,6 +498,8 @@ function createImporter(d) {
         p.trans || "Ko'rsatilmagan", p.fuel || "Ko'rsatilmagan", String(p.price), p.phone, p.region, dr.photos.join(","), "Ko'rsatilmagan", "Yo'q", "Yo'q", dr.videoId || null,
         "import", String(dr.src.name).slice(0, 120), dr.src.key, days() ? new Date(Date.now() + days() * 86400e3) : null]);
     const id = res.insertId;
+    // 💱 so'mdagi narx va 🚚 toifa (modeldan)
+    await db.execute("UPDATE ads SET price_uzs = ?, category = ? WHERE id = ?", [p.price_uzs || null, (p.model && p.model.category) || "car", id]).catch(() => {});
     if (await kanal.shouldQueue()) {
       const q = await kanal.queueAd({ id });
       if (q) return { ok: true, id, queued: true, eta: q.eta };

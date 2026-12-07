@@ -39,6 +39,43 @@ const MASTER_CATALOG = [
   { brand: "Tesla", models: ["Model 3", "Model Y", "Model S", "Model X"] },
 ];
 
+// 🚚 / 🚜 TOIFALAR: yuk mashinalari va maxsus texnika. Model darajasida toifa saqlanadi (car_models.category),
+// shuning uchun bitta marka (masalan, Hyundai) ham yengil, ham yuk, ham maxsus texnikada bo'lishi mumkin.
+// Bu yerdagi model katalogda bo'lsa (Labo, Porter, Bongo) — toifasi shu yerdagidek o'rnatiladi.
+const CATEGORIES = { car: { emoji: "🚗", name: "Yengil avtomobil", short: "Yengil", tag: "" }, truck: { emoji: "🚚", name: "Yuk mashinasi", short: "Yuk", tag: "#Yuk_mashina" }, special: { emoji: "🚜", name: "Maxsus texnika", short: "Maxsus", tag: "#Maxsus_texnika" } };
+const EXTRA_CATALOG = [
+  { cat: "truck", brand: "Isuzu", models: ["NPR", "NQR", "NMR", "ELF", "Forward"] },
+  { cat: "truck", brand: "GAZ", aliases: ["ГАЗ"], models: [{ name: "Gazel", aliases: ["Gazelle", "Газель"] }, "Gazel Next", "Gazel Business", "GAZon Next"] },
+  { cat: "truck", brand: "KamAZ", aliases: ["Kamaz", "КамАЗ"], models: ["5320", "5511", "6520", "65115", "43118"] },
+  { cat: "truck", brand: "Chevrolet", models: ["Labo"] },
+  { cat: "truck", brand: "Hyundai", models: ["Porter", "HD65", "HD78", "Mighty"] },
+  { cat: "truck", brand: "Kia", models: ["Bongo"] },
+  { cat: "truck", brand: "Mercedes", models: ["Sprinter", "Actros", "Atego"] },
+  { cat: "truck", brand: "MAN", models: ["TGS", "TGX", "TGM"] },
+  { cat: "truck", brand: "Howo", aliases: ["Sinotruk"], models: ["A7", "T5G", "Samosval"] },
+  { cat: "truck", brand: "Shacman", models: ["X3000", "F3000"] },
+  { cat: "truck", brand: "Foton", models: ["Aumark", "Auman"] },
+  { cat: "truck", brand: "FAW", models: ["J6", "Tiger"] },
+  { cat: "truck", brand: "JAC", models: ["N80", "N120"] },
+  { cat: "truck", brand: "Daewoo Trucks", models: ["Novus", "Ultra"] },
+  { cat: "truck", brand: "Volvo", models: ["FH", "FM"] },
+  { cat: "truck", brand: "Scania", models: ["R-series", "G-series"] },
+  { cat: "truck", brand: "MAZ", aliases: ["МАЗ"], models: ["5440", "6430"] },
+  { cat: "special", brand: "JCB", models: ["3CX", "4CX", "JS220"] },
+  { cat: "special", brand: "Caterpillar", aliases: ["CAT"], models: ["320", "428", "432"] },
+  { cat: "special", brand: "Komatsu", models: ["PC200", "WB93"] },
+  { cat: "special", brand: "Hitachi", models: ["ZX200"] },
+  { cat: "special", brand: "Hyundai", models: ["R210", "R220"] },
+  { cat: "special", brand: "Doosan", models: ["DX225"] },
+  { cat: "special", brand: "XCMG", models: ["QY25 (avtokran)", "ZL50 (pogruzchik)"] },
+  { cat: "special", brand: "Zoomlion", models: ["QY25 (avtokran)"] },
+  { cat: "special", brand: "Belarus", aliases: ["MTZ", "МТЗ"], models: ["82.1", "892", "1221"] },
+  { cat: "special", brand: "John Deere", models: ["6M", "8R"] },
+  { cat: "special", brand: "Case", models: ["580"] },
+  { cat: "special", brand: "Isuzu", models: [{ name: "Citiport (avtobus)", aliases: ["Citiport"] }, { name: "Novo (avtobus)", aliases: ["Novo"] }] },
+  { cat: "special", brand: "Yutong", models: ["ZK6122 (avtobus)"] },
+];
+
 // Eski botda "Honda / Nissan" bitta tugma edi — eski e'lonlarni to'g'ri bog'lash uchun
 const LEGACY_BRAND_GROUPS = { "Honda / Nissan": ["Honda", "Nissan"] };
 
@@ -104,6 +141,7 @@ async function ensureSchema(db) {
     "ALTER TABLE ad_edits ADD COLUMN model_id INT DEFAULT NULL",
     "ALTER TABLE alerts ADD COLUMN model_id INT DEFAULT NULL",
     "ALTER TABLE search_logs ADD COLUMN model_id INT DEFAULT NULL",
+    "ALTER TABLE car_models ADD COLUMN category VARCHAR(10) NOT NULL DEFAULT 'car'",
   ];
   for (const q of alters) {
     try { await db.execute(q); } catch (e) { /* ustun/indeks allaqachon bor */ }
@@ -148,10 +186,40 @@ async function seedFromMaster(db) {
   }
 }
 
+// 🚚 / 🚜 Yuk va maxsus texnika: yo'q marka/modellarni qo'shadi, mavjud modelga toifa beradi (hech narsani o'chirmaydi)
+async function seedExtra(db) {
+  const [brandRows] = await db.execute("SELECT id, name FROM car_brands");
+  const byNorm = new Map(brandRows.map((b) => [norm(b.name), b]));
+  const [[mx]] = await db.execute("SELECT COALESCE(MAX(sort_order), 0) AS mx FROM car_brands").catch(() => [[{ mx: 100 }]]);
+  let order = Math.max(Number(mx && mx.mx) || 0, 100);
+  const [modelRows] = await db.execute("SELECT id, brand_id, name, category FROM car_models");
+  const mKey = (bid, n) => `${bid}:${norm(n)}`;
+  const byKey = new Map(modelRows.map((m) => [mKey(m.brand_id, m.name), m]));
+  for (const item of EXTRA_CATALOG) {
+    let b = byNorm.get(norm(item.brand));
+    if (!b) {
+      const [res] = await db.execute("INSERT INTO car_brands (name, aliases, sort_order) VALUES (?, ?, ?)", [item.brand, (item.aliases || []).join("|") || null, ++order]);
+      b = { id: res.insertId, name: item.brand }; byNorm.set(norm(item.brand), b);
+    }
+    for (let j = 0; j < item.models.length; j++) {
+      const def = typeof item.models[j] === "string" ? { name: item.models[j] } : item.models[j];
+      const ex = byKey.get(mKey(b.id, def.name));
+      if (!ex) {
+        const [res] = await db.execute("INSERT INTO car_models (brand_id, name, aliases, sort_order, category) VALUES (?, ?, ?, ?, ?)", [b.id, def.name, (def.aliases || []).join("|") || null, 500 + j, item.cat]);
+        byKey.set(mKey(b.id, def.name), { id: res.insertId, category: item.cat });
+      } else if ((ex.category || "car") !== item.cat) {
+        await db.execute("UPDATE car_models SET category = ? WHERE id = ?", [item.cat, ex.id]);
+      }
+    }
+  }
+}
+
 // Bazadan xotiraga yuklaydi
 async function reload(db) {
   const [brandRows] = await db.execute("SELECT id, name, aliases FROM car_brands ORDER BY sort_order, name");
-  const [modelRows] = await db.execute("SELECT id, brand_id, name, aliases FROM car_models ORDER BY sort_order, name");
+  let modelRows;
+  try { [modelRows] = await db.execute("SELECT id, brand_id, name, aliases, category FROM car_models ORDER BY sort_order, name"); }
+  catch (e) { [modelRows] = await db.execute("SELECT id, brand_id, name, aliases FROM car_models ORDER BY sort_order, name"); }
 
   const brands = brandRows.map(b => ({ id: b.id, name: b.name, aliases: splitAliases(b.aliases), models: [] }));
   const nextBrandsById = new Map(brands.map(b => [b.id, b]));
@@ -161,8 +229,9 @@ async function reload(db) {
   for (const m of modelRows) {
     const brand = nextBrandsById.get(m.brand_id);
     if (!brand) continue;
-    const model = { id: m.id, name: m.name, brandId: brand.id, brandName: brand.name };
-    brand.models.push({ id: m.id, name: m.name });
+    const category = CATEGORIES[m.category] ? m.category : "car";
+    const model = { id: m.id, name: m.name, brandId: brand.id, brandName: brand.name, category };
+    brand.models.push({ id: m.id, name: m.name, category });
     nextModelsById.set(m.id, model);
     const keys = [m.name, ...splitAliases(m.aliases)].map(norm).filter(Boolean);
     nextAllModels.push({ ...model, keys });
@@ -351,6 +420,7 @@ async function init(db) {
   await ensureSchema(db);
   try { await ensureOptionsSchema(db); await loadOptions(db); } catch (e) { console.error("Variantlarni yuklab bo'lmadi (boshlang'ich ro'yxat ishlatiladi):", e.message); }
   await seedFromMaster(db);
+  try { await seedExtra(db); } catch (e) { console.error("Yuk/maxsus texnika katalogi:", e.message); }
   await reload(db);
   const filled = await backfill(db);
   const modelCount = allModels.length;
@@ -358,7 +428,8 @@ async function init(db) {
 }
 
 // Admin uchun: yangi model (kerak bo'lsa yangi marka ham) qo'shish
-async function addModel(db, brandName, modelName) {
+async function addModel(db, brandName, modelName, category = "car") {
+  if (!CATEGORIES[category]) category = "car";
   brandName = String(brandName || "").trim();
   modelName = String(modelName || "").trim();
   if (!brandName || !modelName) throw new Error("Marka va model nomi kerak");
@@ -375,7 +446,9 @@ async function addModel(db, brandName, modelName) {
   const exists = brand.models.find(m => norm(m.name) === norm(modelName));
   if (exists) return { brand, model: exists, brandCreated, created: false };
 
-  const [res] = await db.execute("INSERT INTO car_models (brand_id, name, sort_order) VALUES (?, ?, ?)", [brand.id, modelName, 1000]);
+  let res;
+  try { [res] = await db.execute("INSERT INTO car_models (brand_id, name, sort_order, category) VALUES (?, ?, ?, ?)", [brand.id, modelName, 1000, category]); }
+  catch (e) { [res] = await db.execute("INSERT INTO car_models (brand_id, name, sort_order) VALUES (?, ?, ?)", [brand.id, modelName, 1000]); }
   await reload(db);
   return { brand, model: { id: res.insertId, name: modelName }, brandCreated, created: true };
 }
@@ -384,6 +457,13 @@ async function addModel(db, brandName, modelName) {
 function get() { return cache; }
 function brandById(id) { const b = brandsById.get(Number(id)); return b ? { id: b.id, name: b.name, models: b.models } : null; }
 function modelById(id) { return modelsById.get(Number(id)) || null; }
+// Toifa bo'yicha: shu toifada modeli bor markalar (modellari ham faqat shu toifadan). cat bo'sh — hammasi
+function brandsFor(cat) {
+  if (!cat) return cache.brands;
+  return cache.brands.map((b) => ({ id: b.id, name: b.name, models: b.models.filter((m) => (m.category || "car") === cat) })).filter((b) => b.models.length);
+}
+function modelsOf(brandId, cat) { const b = brandById(brandId); return b ? b.models.filter((m) => !cat || (m.category || "car") === cat) : []; }
+const categoryOfModel = (id) => { const m = modelById(id); return m ? m.category || "car" : null; };
 function findBrand(text) {
   const n = norm(text);
   if (!n) return null;
@@ -415,5 +495,5 @@ module.exports = {
   addBrand, removeBrand, removeModel, usageCount, loadOptions, addOption, removeOption, EDITABLE_OPTIONS,
   get, brandById, modelById, findBrand, findModel,
   matchCarDetails, carName, modelFilter, norm,
-  AD_OPTIONS, MASTER_CATALOG,
+  AD_OPTIONS, MASTER_CATALOG, CATEGORIES, EXTRA_CATALOG, brandsFor, modelsOf, categoryOfModel,
 };

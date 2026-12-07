@@ -1068,3 +1068,15 @@ button.ap-kpi { cursor: pointer; }
 .ap-share-bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
 .ap-share-bar i { display: block; height: 100%; background: var(--brand); border-radius: 4px; }
 .ap-share small { color: var(--ink-2); font-size: 12.5px; }
+
+/* 💱 So'mda narx */
+.cur-wrap { position: relative; }
+.cur-tg { display: inline-flex; background: var(--surface-2); border-radius: 9px; padding: 3px; gap: 2px; flex: none; }
+.cur-tg button { border: 0; background: none; font: 700 13px var(--font); color: var(--ink-2); padding: 5px 10px; border-radius: 7px; cursor: pointer; }
+.cur-tg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(15,26,43,.14); }
+.fx-hint { font-size: 13px; color: var(--ink-2); margin: -6px 16px 12px; line-height: 1.4; }
+.card .price small.fx { display: block; font-size: 12px; font-weight: 600; color: var(--ink-3); white-space: nowrap; margin-top: 1px; }
+.ad-price .fx-line { display: block; font-size: 14px; font-weight: 600; color: var(--ink-3); margin-top: 2px; }
+.input-suffix span.cur-tg { right: 6px; pointer-events: auto; color: inherit; font-weight: inherit; }
+.input-suffix span.cur-tg button { pointer-events: auto; }
+.cur-wrap .input { padding-right: 112px; }
