@@ -157,6 +157,9 @@ function startWebApp(deps) {
     VIP_PRICE, VIP_CARD, VIP_CARD_NAME, payCard, payCardName, salonDailyLimit, promoEnabled, logUserAction, getAdVotes,
     getPrice, getVipDays, PROMOS, PROMO_KINDS, promoDays, paidAdsOn, paidSalonOn, getSalonCredits, SALON_PLANS, salonAppDays, salonPlacement, SALON_PLAN_DESC,
   } = deps;
+  // 🔑 Ijara (rent.js)
+  const RENT = deps.RENT || null, rentSvc = deps.rentSvc || null;
+  const rentOn = () => !!(deps.rentOn && deps.rentOn());
 
   const PORT = Number(process.env.PORT) || 3000;
   const BOT_TOKEN = process.env.BOT_TOKEN;
@@ -223,6 +226,7 @@ function startWebApp(deps) {
     if (!market) return out;
     await Promise.all(items.map(async (ad) => {
       try {
+        if (ad.deal_type === "rent") return; // 🔑 ijara sotuv bozori bilan solishtirilmaydi
         const c = await market.compareAd(ad);
         if (!c || !c.confident) return;
         if (c.kind === "cheap") out.set(ad.id, { type: "cheap", pct: Math.abs(c.diff), text: `Bozordan ${Math.abs(c.diff)}% arzon`, trusted: dealStatus(ad, c) === "trusted" });
@@ -270,6 +274,8 @@ function startWebApp(deps) {
       createdAt: ad.created_at, channelUrl: channelLink(ad),
       modelId: ad.model_id || null, brandId: ad.brand_id || null,
       category: ad.category || "car", capacity: ad.capacity || null, hours: ad.hours != null ? Number(ad.hours) : null, // 🚚 / 🚜
+      deal: ad.deal_type === "rent" ? "rent" : "sale", rent: ad.deal_type === "rent" && RENT ? RENT.view(ad) : null, // 🔑 ijara
+      inspected: ad.inspected || null, // 🔍 tekshirilgan mashina
       ...promoFlags(ad),
     };
   }
@@ -334,6 +340,15 @@ function startWebApp(deps) {
     const since = q.get("since") ? new Date(q.get("since")) : null;
     if (since && !isNaN(since.getTime())) { where.push("created_at > ?"); params.push(since); logParts.push("oxirgi kirishdan beri"); }
     const tg = transGroupSql(q.get("transg")); if (tg) { where.push(tg); logParts.push(q.get("transg") === "A" ? "avtomat" : "mexanika"); }
+    // 🔑 Sotuv | Ijara (ijara o'chirilgan bo'lsa — faqat sotuv)
+    const dealQ = rentOn() && q.get("dealType") === "rent" ? "rent" : "sale";
+    where.push(dealQ === "rent" ? "deal_type = 'rent'" : "COALESCE(deal_type, 'sale') = 'sale'");
+    if (dealQ === "rent") {
+      logParts.push("ijara");
+      const per = q.get("period"); if (per && /^(day|week|month|hour|shift|trip)$/.test(per)) { where.push("rent_json LIKE ?"); params.push(`%"${per}":%`); logParts.push(per === "day" ? "kunlik" : per === "month" ? "oylik" : per); }
+      const drv = q.get("driver"); if (drv === "no" || drv === "yes") { where.push("(rent_json LIKE ? OR rent_json LIKE '%\"driver\":\"both\"%')"); params.push(`%"driver":"${drv}"%`); logParts.push(drv === "no" ? "haydovchisiz" : "haydovchi bilan"); }
+      if (q.get("free") === "1") { where.push("COALESCE(rent_status, 'free') = 'free'"); logParts.push("bo'sh"); }
+    }
     const dealOnly = q.get("deal") === "1";
     if (dealOnly) logParts.push("bozordan arzon");
 
@@ -347,7 +362,7 @@ function startWebApp(deps) {
     const page = Math.max(1, int(q.get("page"), 1));
     const whereSql = where.join(" AND ");
 
-    const COLS = "id, carDetails, brand_id, model_id, price, year, probeg, region, transmission, fuel, photoId, nasiya, status, sold_price, created_at, channelMsgId, vip_until, premium_until, urgent_until, top_until, posted_at, old_price, price_dropped_at";
+    const COLS = "id, carDetails, brand_id, model_id, price, year, probeg, region, transmission, fuel, photoId, nasiya, status, sold_price, created_at, channelMsgId, vip_until, premium_until, urgent_until, top_until, posted_at, old_price, price_dropped_at, price_uzs, category, capacity, hours, deal_type, rent_json, rent_status, rent_from, inspected";
     let cnt, rows, badges;
     if (dealOnly) {
       // «🔥 Arzon»: bozor narxidan kamida 5% arzon (ishonchli hisob) — eng katta chegirmadan boshlab
@@ -402,7 +417,7 @@ function startWebApp(deps) {
   async function similarAds(ad, user) {
     if (!ad.model_id) return [];
     const [rows] = await db.execute(
-      "SELECT a.* FROM ads a WHERE a.status = 'active' AND a.model_id = ? AND a.id <> ? ORDER BY ABS(CAST(a.year AS SIGNED) - ?) ASC, a.created_at DESC LIMIT 8",
+      "SELECT a.* FROM ads a WHERE a.status = 'active' AND COALESCE(a.deal_type, 'sale') = '" + (ad.deal_type === "rent" ? "rent" : "sale") + "' AND a.model_id = ? AND a.id <> ? ORDER BY ABS(CAST(a.year AS SIGNED) - ?) ASC, a.created_at DESC LIMIT 8",
       [ad.model_id, ad.id, int(ad.year, 0)]
     );
     if (!rows.length) return [];
@@ -425,7 +440,7 @@ function startWebApp(deps) {
     const [[saves]] = await db.execute("SELECT COUNT(*) AS cnt FROM favorites WHERE adId = ?", [ad.id]);
     const [badges, favs, market, similar] = await Promise.all([
       priceBadges([ad]), favoriteSet(user.id, [Number(ad.id)]),
-      marketStats(ad).catch(() => null), similarAds(ad, user).catch(() => []),
+      ad.deal_type === "rent" ? null : marketStats(ad).catch(() => null), similarAds(ad, user).catch(() => []),
     ]);
     const photos = photoList(ad);
     logLine(user, `E'lonni ko'rdi: ${adLabel(ad)}${ad.status === "sold" ? " (sotilgan)" : ""}`, `ad:${ad.id}`);
@@ -442,7 +457,7 @@ function startWebApp(deps) {
     const showViews = viewStats ? views : V && views >= V.minShow() && views > 0 ? views : null;
     // 💬 Narx taklifi: xaridorga — tugma/holat, egasiga — javob kutayotganlar soni
     let offer = null;
-    if (deps.offers) {
+    if (deps.offers && ad.deal_type !== "rent") {
       try {
         if (Number(ad.userId) === user.id) offer = { pending: (await deps.offers.pendingCounts([Number(ad.id)])).get(Number(ad.id)) || 0 };
         else if (!isOwner) {
@@ -456,7 +471,7 @@ function startWebApp(deps) {
       ok: true,
       ad: {
         ...card(ad, badges, favs),
-        paint: ad.paint, color: ad.color, phone: ad.phone,
+        paint: ad.paint, color: ad.color, phone: ad.phone, phone2: ad.phone2 || null,
         history: ad.history && ad.history !== "Ko'rsatilmagan" ? ad.history : null,
         barter: ad.barter && ad.barter !== "Yo'q" ? ad.barter : null,
         nasiya: ad.nasiya && ad.nasiya !== "Yo'q" ? ad.nasiya : null,
@@ -470,9 +485,84 @@ function startWebApp(deps) {
         views: showViews, viewStats,
         offer,
         market, // { count, avg, min, max } yoki null
+        // 🔑 Ijara: kalkulyator namunalari, bozor narxi, so'rov tugmasi
+        rentInfo: ad.deal_type === "rent" && rentSvc ? {
+          calc: [1, 3, 7, 30].map((n) => ({ days: n, c: rentSvc.calcCost(ad, n) })).filter((x) => x.c).map(({ days, c }) => ({ days, total: c.total, deposit: c.deposit, cur: c.cur, text: c.text })),
+          market: await rentSvc.market(ad).catch(() => null),
+          canRequest: !!(deps.rentRequestsOn && deps.rentRequestsOn()) && !isOwner && ad.status === "active",
+          trusted: !!(dealer && dealer.is_dealer === 1 && dealer.dealer_paused !== 1),
+          busy: rentSvc.calOn() ? await rentSvc.busyDays(ad.id).catch(() => []) : null, // 📅 band kunlar
+        } : null,
       },
       similar,
     });
+  }
+
+  // ---------- 🏢 Avtosalon kabineti ----------
+  async function cabinetUser(user) {
+    if (!(deps.flags && deps.flags().cabinet)) return { error: "Kabinet vaqtincha o'chirilgan." };
+    const [[u]] = await db.execute("SELECT is_dealer, dealer_paused, dealer_name FROM users WHERE id = ?", [user.id]);
+    if (!u || Number(u.is_dealer) !== 1) return { error: "Kabinet faqat tasdiqlangan avtosalonlar uchun." };
+    return { u };
+  }
+  async function handleCabinet(req, res, user) {
+    const c = await cabinetUser(user); if (c.error) return sendJson(res, 403, { ok: false, error: c.error });
+    const one = async (sql, p) => { try { const [[r]] = await db.execute(sql, p); return r || {}; } catch (e) { return {}; } };
+    const uid = user.id;
+    const [act, sold, fav, off, qs] = await Promise.all([
+      one("SELECT COUNT(*) n, COALESCE(SUM(views),0) views, COALESCE(SUM(contacts),0) contacts, SUM(deal_type = 'rent') rent FROM ads WHERE userId = ? AND status = 'active'", [uid]),
+      one("SELECT COUNT(*) n, AVG(DATEDIFF(sold_at, created_at)) days FROM ads WHERE userId = ? AND status = 'sold' AND sold_at >= NOW() - INTERVAL 30 DAY", [uid]),
+      one("SELECT COUNT(*) n FROM favorites f JOIN ads a ON a.id = f.adId WHERE a.userId = ? AND a.status = 'active'", [uid]),
+      one("SELECT COUNT(*) n FROM offers WHERE sellerId = ? AND created_at >= NOW() - INTERVAL 30 DAY", [uid]),
+      one("SELECT COUNT(*) n FROM quick_offers WHERE dealer_id = ? AND created_at >= NOW() - INTERVAL 30 DAY", [uid]),
+    ]);
+    sendJson(res, 200, { ok: true, name: c.u.dealer_name, paused: Number(c.u.dealer_paused) === 1,
+      kpi: { active: Number(act.n) || 0, rent: Number(act.rent) || 0, views: Number(act.views) || 0, contacts: Number(act.contacts) || 0, saves: Number(fav.n) || 0,
+        sold30: Number(sold.n) || 0, sellDays: sold.days != null ? Math.round(Number(sold.days)) : null, offers30: Number(off.n) || 0, quickOffers30: Number(qs.n) || 0 } });
+  }
+  async function handleCabinetBulk(req, res, user) {
+    const c = await cabinetUser(user); if (c.error) return sendJson(res, 403, { ok: false, error: c.error });
+    const b = (await readJson(req)) || {};
+    const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map((x) => int(x)).filter(Boolean))].slice(0, 30);
+    if (!ids.length) return sendJson(res, 400, { ok: false, error: "E'lon tanlanmagan." });
+    let done = 0; const errors = [];
+    for (const id of ids) {
+      try {
+        const [[ad]] = await db.execute("SELECT * FROM ads WHERE id = ? AND userId = ? AND status = 'active'", [id, user.id]);
+        if (!ad) { errors.push(`#${id}: topilmadi`); continue; }
+        let r = { ok: false, error: "Noma'lum amal" };
+        if (b.action === "price_pct") {
+          const pct = Math.max(1, Math.min(30, int(b.value)));
+          if (ad.deal_type === "rent") { errors.push(`#${id}: ijara e'loni`); continue; }
+          const nv = ad.price_uzs ? Math.round((Number(ad.price_uzs) * (100 - pct)) / 100 / 100000) * 100000 : Math.round((Number(String(ad.price).replace(/\D/g, "")) * (100 - pct)) / 100 / 10) * 10;
+          r = await changeAdPrice({ adId: id, userId: user.id, newPrice: String(nv) });
+        } else if (b.action === "rent_free" || b.action === "rent_busy") {
+          r = rentSvc ? await rentSvc.setStatus(id, user.id, b.action === "rent_busy" ? "busy" : "free", null) : r;
+        } else if (b.action === "sold") {
+          if (ad.deal_type === "rent") { errors.push(`#${id}: ijara e'loni`); continue; }
+          r = await requestSoldToAdmin({ adId: id, userId: user.id, firstName: user.first_name, soldPrice: null });
+        }
+        if (r && r.ok) done++; else errors.push(`#${id}: ${String((r && r.error) || "xato").replace(/<[^>]+>/g, "")}`);
+      } catch (e) { errors.push(`#${id}: ${e.message}`); }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    logLine(user, `🏢 Kabinet: ${b.action} — ${done}/${ids.length}`, "cab");
+    sendJson(res, 200, { ok: true, done, errors });
+  }
+
+  // ---------- 🔑 Ijara: so'rov va bo'sh/band ----------
+  async function handleRentRequest(req, res, user) {
+    if (!rentSvc || !(deps.rentRequestsOn && deps.rentRequestsOn())) return sendJson(res, 403, { ok: false, error: "Ijara so'rovlari vaqtincha o'chirilgan." });
+    const body = await readJson(req);
+    const r = await rentSvc.createRequest({ adId: int(body.adId), user, startDate: body.startDate, days: body.days, phone: sanitizeText(body.phone, 20), note: sanitizeText(body.note, 200) });
+    if (r.ok) logLine(user, `Ijaraga so'rov yubordi: #${int(body.adId)}, ${int(body.days)} kun`, `rentreq:${int(body.adId)}`);
+    sendJson(res, r.ok ? 200 : 400, r);
+  }
+  async function handleRentStatus(req, res, user, adId) {
+    if (!rentSvc) return sendJson(res, 404, { ok: false, error: "Topilmadi" });
+    const body = await readJson(req);
+    const r = await rentSvc.setStatus(adId, user.id, body.status === "busy" ? "busy" : "free", body.from || null);
+    sendJson(res, r.ok ? 200 : 400, r);
   }
 
   // ---------- Rasm proksi (bot tokeni brauzerga chiqmaydi) ----------
@@ -695,22 +785,37 @@ function startWebApp(deps) {
     if (!opts.fuels.includes(body.fuel)) return err("Yoqilg'i turini tanlang.");
     ad.fuel = body.fuel;
 
+    // 🔑 Ijara: narx o'rniga shartlar (body.deal = "rent", body.rent = {...})
+    if (body.deal === "rent" && rentOn() && RENT) {
+      const r = RENT.normalize(body.rent || {}, ad.category);
+      if (r.error) return err(r.error);
+      ad.deal_type = "rent"; ad.rent_json = r.rent;
+      const pf = RENT.priceFields(r.rent); ad.price = pf.price; ad.price_uzs = pf.price_uzs;
+    } else {
     // 💱 Narx: dollarda yoki so'mda (body.currency: "USD" | "UZS")
     const price = parseAdPrice(body.price, body.currency === "UZS" ? "UZS" : "USD");
     if (price.error) return err(stripHtml(price.error));
     ad.price = price.value;
     ad.price_uzs = price.uzs || null;
+    ad.deal_type = "sale";
+    }
 
     const phone = normalizePhone(body.phone);
     if (!phone) return err("Telefon raqamni to'g'ri kiriting (masalan: 90 123 45 67).");
     ad.phone = phone;
+    // ☎️ 2-raqam (ixtiyoriy)
+    if (body.phone2 && String(body.phone2).replace(/\D/g, "")) {
+      const p2 = normalizePhone(body.phone2);
+      if (!p2) return err("Ikkinchi raqamni to'g'ri kiriting yoki bo'sh qoldiring.");
+      if (p2 !== phone) ad.phone2 = p2;
+    }
 
     if (!opts.regions.includes(body.region)) return err("Viloyatni tanlang.");
     ad.region = body.region;
 
     ad.history = sanitizeText(body.history, 400) || "Ko'rsatilmagan";
-    ad.barter = sanitizeText(body.barter, 150) || "Yo'q";
-    ad.nasiya = body.nasiya ? (sanitizeText(body.nasiyaTerms, 200) || "Bor (shartlari kelishiladi)") : "Yo'q";
+    ad.barter = ad.deal_type === "rent" ? "Yo'q" : sanitizeText(body.barter, 150) || "Yo'q";
+    ad.nasiya = ad.deal_type !== "rent" && body.nasiya ? (sanitizeText(body.nasiyaTerms, 200) || "Bor (shartlari kelishiladi)") : "Yo'q";
     ad.dealer_offer = isDealer ? (sanitizeText(body.offer, 300) || null) : null;
 
     // Rasm va video: yangi yuklangan (token) yoki tahrirda eski ("old:<raqam>" / "old")
@@ -833,7 +938,8 @@ function startWebApp(deps) {
         probeg: ad.probeg === "Salon" || (opts.probegs || []).includes(ad.probeg) ? "" : digits(ad.probeg),
         paint: opts.paints.includes(ad.paint) ? ad.paint : "",
         color: opts.colors.includes(ad.color) ? ad.color : (ad.color ? "__other" : ""), colorCustom: opts.colors.includes(ad.color) ? "" : (ad.color || ""),
-        trans: ad.transmission, fuel: ad.fuel, price: ad.price_uzs ? String(ad.price_uzs) : digits(ad.price), currency: ad.price_uzs ? "UZS" : "USD", category: ad.category || "car", capacity: ad.capacity || "", hours: ad.hours != null ? String(ad.hours) : "", phone: String(ad.phone || "").replace(/^998/, ""),
+        trans: ad.transmission, fuel: ad.fuel, price: ad.price_uzs ? String(ad.price_uzs) : digits(ad.price), currency: ad.price_uzs ? "UZS" : "USD", category: ad.category || "car",
+        deal: ad.deal_type === "rent" ? "rent" : "sale", rent: ad.deal_type === "rent" && RENT ? RENT.parse(ad) : null, capacity: ad.capacity || "", hours: ad.hours != null ? String(ad.hours) : "", phone: String(ad.phone || "").replace(/^998/, ""), phone2: String(ad.phone2 || "").replace(/^998/, ""),
         region: ad.region, history: ad.history && ad.history !== "Ko'rsatilmagan" ? ad.history : "",
         barter: ad.barter && ad.barter !== "Yo'q" ? ad.barter : "",
         nasiya: !!(ad.nasiya && ad.nasiya !== "Yo'q"), nasiyaTerms: ad.nasiya && !["Yo'q", "Bor (shartlari kelishiladi)"].includes(ad.nasiya) ? ad.nasiya : "",
@@ -1321,7 +1427,8 @@ function startWebApp(deps) {
     let adSources = { app: 0, bot: 0 };
     try { const [rs] = await db.execute("SELECT source, COUNT(*) AS c FROM ads WHERE created_at >= NOW() - INTERVAL 14 DAY GROUP BY source"); rs.forEach((r) => { if (r.source === "miniapp") adSources.app += Number(r.c); else adSources.bot += Number(r.c); }); } catch (e) {}
     const imp = F.importer ? { days: F.importer.days(), stats: await F.importer.stats().catch(() => []) } : null;
-    sendJson(res, 200, { ok: true, importInfo: imp, adMode: F.adMode(), adModes: F.adModes, hasWebApp: F.hasWebApp, adSources, groups: F.groups, items: F.items(), styles: F.styles(), style: F.postStyle(), kanal: F.kanal.status(), regionsList: F.kanal.REGIONS, queue: await F.kanal.queueList() });
+    const refInfo = F.referral ? { need: F.referral.need(), days: F.referral.days(), on: F.referral.on(), stats: await F.referral.stats() } : null;
+    sendJson(res, 200, { ok: true, refInfo, importInfo: imp, adMode: F.adMode(), adModes: F.adModes, hasWebApp: F.hasWebApp, adSources, groups: F.groups, items: F.items(), styles: F.styles(), style: F.postStyle(), kanal: F.kanal.status(), regionsList: F.kanal.REGIONS, queue: await F.kanal.queueList() });
   }
   async function handleAdminFeatureSet(req, res, user) {
     if (!needAdmin(res, user)) return;
@@ -1335,6 +1442,12 @@ function startWebApp(deps) {
       return sendJson(res, 200, { ok: true, on: !!b.on });
     }
     if (b.all != null) { for (const it of F.items()) if (it.key !== "top3_classic") await F.setOn(it.key, !!b.all); return sendJson(res, 200, { ok: true }); }
+    if (b.refNeed != null || b.refDays != null) { // 🎁 referal: do'stlar soni va VIP kunlari
+      if (!F.referral) return sendJson(res, 400, { ok: false, error: "Mavjud emas" });
+      const r = await F.referral.setConfig({ need: b.refNeed, days: b.refDays });
+      if (r.ok) logLine(user, `🖥 Admin (ilova): referal — ${r.need} ta do'st = ${r.days} kun VIP`, null, 0);
+      return sendJson(res, r.ok ? 200 : 400, r);
+    }
     if (b.importDays != null) {
       if (!F.importer || !(await F.importer.setDays(b.importDays))) return sendJson(res, 400, { ok: false, error: "Noto'g'ri muddat" });
       return sendJson(res, 200, { ok: true });
@@ -1517,7 +1630,8 @@ function startWebApp(deps) {
     sendJson(res, 200, { ok: true, user: {
       id: Number(u.id), name: u.first_name || "Foydalanuvchi", username: u.username || "", joined: u.joined_at, banned: !!banned,
       dealer: u.is_dealer === 1 ? { name: u.dealer_name, phone: u.dealer_phone, paused: u.dealer_paused === 1, credits: Number(u.salon_credits) || 0 } : null,
-      freeUps: Number(u.free_ups) || 0, referrals: Number(u.referral_count) || 0, contest: Number(u.contest_score) || 0,
+      freeUps: Number(u.free_ups) || 0, referrals: Number(u.referral_count) || 0,
+      ref: deps.referral ? { on: deps.referral.on(), need: deps.referral.need(), days: deps.referral.days() } : null, contest: Number(u.contest_score) || 0,
     }, ads: ads.map(a => card(a, badges, favs)), payments: pays.map(p => ({ title: ((PROMOS || {})[p.kind] || { title: "VIP" }).title, amount: Number(p.amount) || 0, status: p.status, at: p.created_at })) });
   }
   // 🎨 Post konstruktori (ilova): ko'rish, yuborish yoki rejalashtirish
@@ -1646,6 +1760,14 @@ function startWebApp(deps) {
     ["GET", /^\/api\/my\/ads\/(\d+)$/, (q, s, u, m) => handleMyAdGet(q, s, u, int(m[1]))],
     ["POST", /^\/api\/my\/ads\/(\d+)\/(sold|price|edit|vip|up)$/, (q, s, u, m) => handleMyAdAction(q, s, u, int(m[1]), m[2])],
     ["GET", /^\/api\/favorites$/, (q, s, u) => handleFavorites(q, s, u)],
+    ["POST", /^\/api\/rent\/request$/, (q, s, u) => handleRentRequest(q, s, u)],
+    ["POST", /^\/api\/my\/ads\/(\d+)\/rent\/days$/, async (q, s, u, m) => { // 📅 ijara kalendari
+      if (!rentSvc || !rentSvc.calOn()) return sendJson(s, 400, { ok: false, error: "Kalendar o'chirilgan" });
+      const b = await readJson(q); const r = await rentSvc.setDays(int(m[1]), u.id, Array.isArray(b.days) ? b.days : [], !!b.busy);
+      sendJson(s, r.ok ? 200 : 400, r);
+    }],
+    ["GET", /^\/api\/my\/ads\/(\d+)\/rent\/days$/, async (q, s, u, m) => sendJson(s, 200, { ok: true, days: rentSvc ? await rentSvc.busyDays(int(m[1])) : [] })],
+    ["POST", /^\/api\/my\/ads\/(\d+)\/rent$/, (q, s, u, m) => handleRentStatus(q, s, u, int(m[1]))],
     ["POST", /^\/api\/role$/, (q, s, u) => handleRole(q, s, u)],
     ["POST", /^\/api\/offers$/, (q, s, u) => handleOfferCreate(q, s, u)],
     ["GET", /^\/api\/offers$/, (q, s, u, m, url) => handleOfferList(q, s, u, url)],
@@ -1658,6 +1780,42 @@ function startWebApp(deps) {
     ["DELETE", /^\/api\/alerts\/(\d+)$/, (q, s, u, m) => handleAlertDelete(q, s, u, int(m[1]))],
     ["POST", /^\/api\/alerts\/(\d+)$/, (q, s, u, m) => handleAlertUpdate(q, s, u, int(m[1]))],
     ["POST", /^\/api\/evaluate$/, (q, s, u) => handleEvaluate(q, s, u)],
+    // 🏢 Avtosalon kabineti
+    ["GET", /^\/api\/cabinet$/, (q, s, u) => handleCabinet(q, s, u)],
+    ["POST", /^\/api\/cabinet\/bulk$/, (q, s, u) => handleCabinetBulk(q, s, u)],
+    // 🛠 Avto xizmatlar
+    ["GET", /^\/api\/services$/, async (q, s, u) => {
+      const S = deps.services; if (!S || !S.on()) return sendJson(s, 200, { ok: true, on: false, items: [], cats: [] });
+      const p = new URL(q.url, "http://x").searchParams;
+      const [items, counts] = await Promise.all([p.get("cat") ? S.list({ cat: p.get("cat"), region: p.get("region") || "" }) : [], S.counts()]);
+      sendJson(s, 200, { ok: true, on: true, cats: S.CATS.map((c) => ({ ...c, count: counts[c.id] || 0 })), items });
+    }],
+    ["POST", /^\/api\/services\/apply$/, async (q, s, u) => { const r = deps.services ? await deps.services.apply(u, await readJson(q)) : { ok: false, error: "Topilmadi" }; if (r.ok) logLine(u, "🛠 Xizmat arizasi yubordi", "svc"); sendJson(s, r.ok ? 200 : 400, r); }],
+    ["POST", /^\/api\/services\/(\d+)\/call$/, async (q, s, u, m) => { if (deps.services) await deps.services.call(int(m[1])); sendJson(s, 200, { ok: true }); }],
+    ["GET", /^\/api\/admin\/services$/, async (q, s, u) => { if (!needAdmin(s, u)) return; sendJson(s, 200, { ok: true, items: deps.services ? await deps.services.adminList() : [], cats: deps.services ? deps.services.CATS : [] }); }],
+    ["POST", /^\/api\/admin\/services$/, async (q, s, u) => { if (!needAdmin(s, u)) return; const b = await readJson(q); const r = b.id ? await deps.services.adminSet(int(b.id), b.action) : await deps.services.adminCreate(b); sendJson(s, r.ok ? 200 : 400, r); }],
+    // ⚡ Tez sotish
+    ["POST", /^\/api\/quick\/start$/, async (q, s, u) => {
+      if (!deps.quickSell) return sendJson(s, 404, { ok: false, error: "Topilmadi" });
+      const b = await readJson(q); const r = await deps.quickSell.start(u.id, int(b.adId)).catch((e) => ({ ok: false, error: e.message }));
+      if (r.ok && !r.already) logLine(u, `⚡ Tez sotish: #${int(b.adId)} — ${r.sent} ta salonga`, `qs:${int(b.adId)}`);
+      sendJson(s, r.ok ? 200 : 400, r);
+    }],
+    ["GET", /^\/api\/quick\/ad\/(\d+)$/, async (q, s, u, m) => sendJson(s, 200, deps.quickSell ? await deps.quickSell.forSeller(u.id, int(m[1])) : { ok: true, on: false })],
+    ["GET", /^\/api\/quick\/(\d+)$/, async (q, s, u, m) => { const r = deps.quickSell ? await deps.quickSell.forDealer(u.id, int(m[1])) : { ok: false, error: "Topilmadi" }; sendJson(s, r.ok ? 200 : 404, r); }],
+    ["POST", /^\/api\/quick\/(\d+)\/offer$/, async (q, s, u, m) => {
+      const b = await readJson(q); const r = await deps.quickSell.offer(u.id, int(m[1]), b.price, b.currency, sanitizeText(b.note, 200)).catch((e) => ({ ok: false, error: e.message }));
+      if (r.ok) logLine(u, `⚡ Salon narx taklif qildi: so'rov #${int(m[1])}`, `qso:${int(m[1])}`);
+      sendJson(s, r.ok ? 200 : 400, r);
+    }],
+    ["POST", /^\/api\/quick\/offer\/(\d+)\/accept$/, async (q, s, u, m) => { const r = await deps.quickSell.accept(u.id, int(m[1])).catch((e) => ({ ok: false, error: e.message })); sendJson(s, r.ok ? 200 : 400, r); }],
+    ["POST", /^\/api\/referral\/claim$/, async (q, s, u) => {
+      if (!deps.referral) return sendJson(s, 404, { ok: false, error: "Topilmadi" });
+      const body = await readJson(q);
+      const r = await deps.referral.claim(u.id, int(body.adId)).catch((e) => ({ ok: false, error: e.message }));
+      if (r.ok) logLine(u, `Referal bonus: #${r.adId} ga ${r.days} kun VIP`, "ref");
+      sendJson(s, r.ok ? 200 : 400, r);
+    }],
     ["GET", /^\/api\/referral$/, async (q, s, u) => { logLine(u, "Taklif (bepul UP) bo'limini ochdi", "ref"); sendJson(s, 200, await getReferralInfo(u.id)); }],
     ["POST", /^\/api\/dealer$/, (q, s, u) => handleDealer(q, s, u)],
     ["GET", /^\/api\/salon-ad$/, (q, s, u) => handleSalonStatus(q, s, u)],
@@ -1719,7 +1877,9 @@ function startWebApp(deps) {
         const year = new Date().getFullYear();
         return sendJson(res, 200, { ok: true, brands: catalog.get().brands, options: catalog.AD_OPTIONS, years: { min: 1985, max: year + 1 }, logos: brandLogos(),
           fx: deps.currency ? { rate: deps.currency.rate(), on: deps.currency.enabled() } : { rate: 0, on: false },
-          catsOn: deps.catsOn ? deps.catsOn() : false });
+          catsOn: deps.catsOn ? deps.catsOn() : false,
+          flags: deps.flags ? deps.flags() : {}, // ⚡ tez sotish, 💳 kredit, 📅 kalendar, 🛠 xizmatlar, 🏢 kabinet
+          rent: rentOn() ? { on: true, requests: !!(deps.rentRequestsOn && deps.rentRequestsOn()) } : { on: false } });
       }
       const pm = req.method === "GET" && p.match(/^\/api\/photo\/(\d+)\/(\d)$/);
       if (pm) return await handlePhoto(req, res, int(pm[1]), int(pm[2]), url);

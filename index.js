@@ -471,7 +471,7 @@ async function loadBotSettings() {
 }
 // Avto-xabar yoqilganmi? (sukut bo'yicha — yoqilgan, ya'ni avvalgidek ishlaydi)
 // Sukut bo'yicha O'CHIQ turadiganlari (admin o'zi yoqmaguncha): kanal postidagi qo'shimcha tugmalar
-const AUTO_DEFAULT_OFF = new Set(["share_btn", "btn_admin", "views_nudge", "top3_classic", ...require("./kanal").FEATURES.filter((f) => f.key !== "adm_warn").map((f) => f.key)]);
+const AUTO_DEFAULT_OFF = new Set(["rent_digest", "share_btn", "btn_admin", "views_nudge", "top3_classic", ...require("./kanal").FEATURES.filter((f) => f.key !== "adm_warn").map((f) => f.key)]);
 function isAutoOn(key) {
   const v = botSettings.get(`auto:${key}`);
   if (v === undefined) return !AUTO_DEFAULT_OFF.has(key);
@@ -844,6 +844,7 @@ const POST_STYLES = { "0": "Hozirgidek", "1": "E'lon kartochkasi", "2": "Yangi m
 const CARD_STYLES = new Set(["1", "3", "4"]); // rasmi «e'lon kartochkasi» bo'lgan ko'rinishlar
 const isCardStyle = (st) => CARD_STYLES.has(st);
 function postStyle() { const v = botSettings.get("post:style"); return POST_STYLES[v] ? v : "0"; }
+const adDealCache = new Map(); // adId -> "sale" | "rent" (kanal tugmalari uchun: ijarada «Ijaraga so'rov»)
 const adOwnerCache = new Map(); // adId -> userId («Narx taklif» tugmasi admin e'lonlarida chiqmasligi uchun)
 const hashTag = (v) => { const t = String(v || "").replace(/[^\p{L}\p{N}_]+/gu, "_").replace(/^_+|_+$/g, ""); return t && !/^\d+$/.test(t) ? `#${t}` : ""; };
 const phoneFmt = (v) => { const d = String(v || "").replace(/\D/g, ""); return d.length === 12 ? `+${d.slice(0, 3)}\u00a0${d.slice(3, 5)}\u00a0${d.slice(5, 8)}\u00a0${d.slice(8, 10)}\u00a0${d.slice(10)}` : d ? `+${d}` : ""; };
@@ -862,25 +863,34 @@ function postLookState(ad) {
     sold: !live && isAutoOn("st_sold"),
     drop: live && recentDrop(ad) && isAutoOn("st_drop"),
     prem: live && isAutoOn("st_premium") ? (isPremiumActive(ad) ? "premium" : isVipActive(ad) ? "vip" : null) : null,
+    rent: isRentAd(ad) ? (ad.rent_status === "busy" ? "busy" : "free") : null, // 🔑 ijara: IJARA / BAND lentasi
   };
 }
 // Rasm imzosi: rasm qayta chizilishi kerakmi (kartochka narxni ham ko'rsatadi). Hozirgi va «yangi matn» — rasmi bir xil
 const POST_LOOK_DEFAULT = "c|0|0|0|";
 function postLookSig(ad) {
   const st = postLookState(ad), card = isCardStyle(postStyle());
-  return `${card ? "k" : "c"}|${st.sold ? 1 : 0}|${st.drop ? 1 : 0}|${st.prem || 0}|${card ? spNum(ad.price) + (ad.price_uzs ? "s" + Math.round(ad.price_uzs / 1e5) : "") : ""}`.slice(0, 40);
+  return `${card ? "k" : "c"}|${st.sold ? 1 : 0}|${st.drop ? 1 : 0}|${st.prem || 0}${st.rent ? "|r" + st.rent[0] : ""}|${card ? spNum(ad.price) + (ad.price_uzs ? "s" + Math.round(ad.price_uzs / 1e5) : "") : ""}`.slice(0, 40);
 }
 function lookFor(ad) { return { style: postStyle(), ad, state: postLookState(ad) }; }
 async function savePostLook(ad) { await db.execute("UPDATE ads SET post_look = ? WHERE id = ?", [postLookSig(ad), ad.id]).catch(() => {}); }
 async function dealerBadgeOf(ad) {
   try {
     const [[d]] = await db.execute("SELECT is_dealer, dealer_name, dealer_paused FROM users WHERE id = ?", [ad.userId]);
-    if (d && Number(d.is_dealer) === 1 && Number(d.dealer_paused) !== 1 && d.dealer_name) return `✅ <b>Ishonchli sotuvchi: ${escapeHtml(d.dealer_name)}</b>\n\n`;
+    if (d && Number(d.is_dealer) === 1 && Number(d.dealer_paused) !== 1 && d.dealer_name) return `✅ <b>${isRentAd(ad) ? "Ishonchli ijara beruvchi" : "Ishonchli sotuvchi"}: ${escapeHtml(d.dealer_name)}</b>\n\n`;
   } catch (e) {}
   return "";
 }
 // Yangi matn (1 — kartochka bilan qisqa, 2 — bo'limlarga ajratilgan)
+// 🔑 Ijara posti — barcha ko'rinishlarda bir xil (rent.js)
+async function buildRentCaption(ad) {
+  const head = vipHeader(ad) + (await dealerBadgeOf(ad));
+  const cat = adCat(ad);
+  return RENT.caption(ad, { head, cat, catEmoji: CATS[cat].emoji, catName: CATS[cat].name, catTag: CATS[cat].tag, modelTag: hashTag(modelTagName(ad)), regionTag: hashTag(ad.region),
+    mileage: mileageTxt(ad), capacity: capacityTxt(ad), phone: phoneFmt(ad.phone) + (ad.phone2 ? ", " + phoneFmt(ad.phone2) : ""), invite: inviteLink() });
+}
 async function buildChannelCaptionNew(ad, style) {
+  if (isRentAd(ad)) return buildRentCaption(ad);
   const head = vipHeader(ad) + (await dealerBadgeOf(ad)) + (ad.is_hot ? `🔥 <b>QAYNOQ NARX!</b>\n\n` : "");
   const car = escapeHtml(ad.carDetails || ""), price = spNum(ad.price);
   // 💱 So'mda kiritilgan bo'lsa: «127 mln so'm (≈ 9 883$)»; eski (chizilgan) narx ham so'mda — kurs bo'yicha taxminiy
@@ -894,13 +904,14 @@ async function buildChannelCaptionNew(ad, style) {
   const cat = adCat(ad), kmLabel = cat === "special" ? "Ishlagan" : "Yurgan", cap = capacityTxt(ad);
   const catHead = cat !== "car" ? `${CATS[cat].emoji} <b>${CATS[cat].name.toUpperCase()}</b>\n` : "";
   const extra = [];
+  if (ad.inspected) extra.push(`🔍 <b>Tekshirilgan:</b> ${escapeHtml(ad.inspected)}`); // hamkor servis
   if (isFilled(ad.history)) extra.push(`🛠 Tarixi: ${escapeHtml(ad.history)}`);
   if (isFilled(ad.barter)) extra.push(`🔄 Barter: ${escapeHtml(ad.barter)}`);
   if (isFilled(ad.nasiya)) extra.push(`💳 Nasiya: ${escapeHtml(ad.nasiya)}`);
   if (ad.dealer_offer) extra.push(`🎁 <b>Maxsus taklif:</b> ${escapeHtml(ad.dealer_offer)}`);
   const g = market.transGroup(ad.transmission);
   const tags = [CATS[cat].tag, hashTag(modelTagName(ad)), hashTag(ad.region), g ? (g === "A" ? "#Avtomat" : "#Mexanika") : ""].filter(Boolean).join(" ");
-  const phone = phoneFmt(ad.phone);
+  const phone = phoneFmt(ad.phone) + (ad.phone2 ? `</code>, <code>${phoneFmt(ad.phone2)}` : ""); // ☎️ 2-raqam (ixtiyoriy)
   const invite = inviteLink();
   let c;
   const idPart = ad.id ? `${tags ? " · " : ""}🆔 ${ad.id}` : "";
@@ -948,6 +959,8 @@ async function buildChannelCaptionNew(ad, style) {
 async function buildChannelCaption(ad) {
   if (ad && ad.id) adOwnerCache.set(Number(ad.id), Number(ad.userId));
   const style = postStyle();
+  if (ad) adDealCache.set(Number(ad.id), ad.deal_type === "rent" ? "rent" : "sale");
+  if (isRentAd(ad)) return buildRentCaption(ad);
   if (style !== "0") return buildChannelCaptionNew(ad, style);
   let dealerBadge = "";
   try {
@@ -958,6 +971,7 @@ async function buildChannelCaption(ad) {
     `🆔 ID: ${ad.id}\n${CATS[adCat(ad)].emoji} ${adCat(ad) === "car" ? "Mashina" : CATS[adCat(ad)].name}: ${ad.carDetails}\n📅 Yili: ${ad.year}\n` +
     (adCat(ad) === "special" ? `⏱ Ishlagan: ${mileageTxt(ad)}\n` : `👣 Probeg: ${kmText(ad.probeg)}\n`) + (capacityTxt(ad) ? `🏋️ Yuk ko'tarish: ${capacityTxt(ad)}\n` : "") +
     `💎 Kraskasi: ${ad.paint}\n🎨 Rangi: ${ad.color}\n✅ Karobka: ${ad.transmission}\n⛽ Yoqilg'i: ${ad.fuel}\n`;
+  if (ad.inspected) c += `🔍 <b>Tekshirilgan:</b> ${escapeHtml(ad.inspected)}\n`;
   if (ad.history && ad.history !== "Ko'rsatilmagan" && ad.history !== "Кўрсатилмаган") c += `🛠 Tarixi: ${ad.history}\n`;
   if (ad.barter && ad.barter !== "Yo'q" && ad.barter !== "Йўқ") c += `🔄 Barter: ${ad.barter}\n`;
   if (ad.nasiya && ad.nasiya !== "Yo'q") c += `💳 Nasiya (bo'lib to'lash): ${ad.nasiya}\n`;
@@ -965,7 +979,7 @@ async function buildChannelCaption(ad) {
   c += recentDrop(ad)
     ? `💰 Narxi: <s>${ad.price_uzs ? CUR.fmtUzs(CUR.toUzs(ad.old_price), true) : formatNum(ad.old_price) + " $"}</s> <b>${priceTxt(ad)} 📉</b>\n`
     : `💰 Narxi: ${priceTxt(ad)}${await getPriceBadge(ad.carDetails, ad.price, ad.year, ad)}\n`;
-  c += `☎️ +${ad.phone}\n🚩 #${String(ad.region || "").replace(/\s+/g, "_")}\n\n` +
+  c += `☎️ +${ad.phone}${ad.phone2 ? ", +" + ad.phone2 : ""}\n🚩 #${String(ad.region || "").replace(/\s+/g, "_")}\n\n` +
     `⚠️ Mashina savdosiga admin javobgar emas, oldindan to'lov qilmang. Ogohlik davr talabi ❗\n\n👉 ${inviteLink()}`;
   return addPriceVoteLine(c);
 }
@@ -1581,6 +1595,8 @@ function statusDecor(st) {
   if (st.prem === "premium") rib.push({ text: "★ PREMIUM", bg: C.gold });
   else if (st.prem === "vip") rib.push({ text: "★ VIP", bg: C.vip });
   if (st.drop) rib.push({ text: "▼ NARXI TUSHDI", bg: C.drop });
+  if (st.rent) rib.unshift({ text: "IJARA", bg: "#6d3fd6" });
+  if (st.rent === "busy") rib.push({ text: "● BAND", bg: "#d92d20" });
   return { sold: !!st.sold, ribbons: rib, frame: st.prem === "premium" ? C.gold : st.prem === "vip" ? C.vip : null };
 }
 // 🪪 «E'lon kartochkasi»: tepada rasmlar (ko'pi bilan 4 ta), pastda oq panel — nomi, narxi, bozor belgisi, viloyat raqami
@@ -1599,12 +1615,13 @@ async function createCardImage(buffers, badgeInfo, look) {
     const days = Math.max(1, Math.ceil(((ad.sold_at ? new Date(ad.sold_at) : new Date()) - new Date(ad.created_at || Date.now())) / 86400000));
     badge = { text: sp ? `SOTILDI: ${spNum(sp)}$` : `${days} KUNDA SOTILDI`, tone: "sold" };
   } else if (st.drop && old > price) badge = { text: `−${spNum(old - price)}$ ARZONLADI`, tone: "drop" };
+  else if (st.rent) badge = null; // ijarada bozor (sotuv) belgisi yo'q
   else if (badgeInfo && badgeInfo.text) badge = { text: badgeInfo.text, tone: String(badgeInfo.color).toLowerCase() === "#27ae60" ? "cheap" : "market" };
   const dec = statusDecor(st);
   const svg = POSTCARD.cardOverlaySvg({
     title: ad.carDetails || "", specs: [ad.year, mileageTxt(ad), capacityTxt(ad), ad.transmission, ad.fuel].filter((x) => x && x !== "—").join(" · "),
     // 💱 so'mda: rasmda qisqa ko'rinish «127 mln so'm»
-    price: ad.price_uzs ? CUR.fmtUzs(ad.price_uzs, true) : `${spNum(price)}$`, oldPrice: st.drop && old > price ? (ad.price_uzs ? CUR.fmtUzs(CUR.toUzs(old), true) : `${spNum(old)}$`) : null, badge, region: ad.region,
+    price: isRentAd(ad) ? RENT.short(ad) : ad.price_uzs ? CUR.fmtUzs(ad.price_uzs, true) : `${spNum(price)}$`, oldPrice: st.drop && old > price ? (ad.price_uzs ? CUR.fmtUzs(CUR.toUzs(old), true) : `${spNum(old)}$`) : null, badge, region: ad.region,
     extra: buffers.length > 4 ? buffers.length - 4 : 0, sold: dec.sold, ribbons: dec.ribbons, frame: dec.frame, channel: CHANNEL_USER,
   });
   composites.push({ input: Buffer.from(svg), left: 0, top: 0 });
@@ -1831,6 +1848,7 @@ const market = require("./market").createMarket({ db, catalog });
 const charts = CHART_LIB.createCharts({ db, market, catalog, sharp, channel: CHANNEL_USER });
 const adForMarket = (carDetails, priceRaw, year, ad = {}) => ({ ...ad, carDetails: carDetails || ad.carDetails, price: priceRaw, year: year || ad.year });
 async function getPriceBadge(carDetails, priceRaw, year = null, ad = {}) {
+  if (ad && ad.deal_type === "rent") return "";
   try {
     const c = await market.compareAd(adForMarket(carDetails, priceRaw, year, ad));
     if (!c || !c.confident) return "";
@@ -1844,6 +1862,7 @@ async function getPriceBadge(carDetails, priceRaw, year = null, ad = {}) {
 }
 // 🎨 Rasm uchun narx lentasi
 async function getPriceBadgeForImage(carDetails, priceRaw, year = null, ad = {}) {
+  if (ad && ad.deal_type === "rent") return null; // 🔑 ijarada sotuv bozori belgisi yo'q
   try {
     const c = await market.compareAd(adForMarket(carDetails, priceRaw, year, ad));
     if (!c || !c.confident) return null;
@@ -1867,8 +1886,14 @@ const AD_MAX_PRICE = 500000;
 const CUR = require("./currency").createCurrency({
   getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v), isOn: (k) => isAutoOn(k),
 });
-// Narx matni: «11 300$» yoki «127 000 000 so'm (≈ 9 883$)»; short — «127 mln so'm»
-const priceTxt = (ad, mode = "full") => CUR.label(ad, mode);
+// 🔑 Ijara (rent.js): deal_type = 'rent' e'lonlar
+const RENT = require("./rent").createRent({ CUR });
+const isRentAd = (ad) => !!ad && ad.deal_type === "rent";
+const rentOn = () => isAutoOn("rent");
+// Sotuv statistikasi (bozor narxi, TOP-3, hisobotlar) faqat sotuv e'lonlaridan
+const SALE_SQL = "COALESCE(deal_type, 'sale') = 'sale'";
+// Narx matni: «11 300$» yoki «127 000 000 so'm (≈ 9 883$)»; short — «127 mln so'm»; ijarada — «600 ming so'm/kun»
+const priceTxt = (ad, mode = "full") => (isRentAd(ad) ? RENT.short(ad) || CUR.label(ad, mode) : CUR.label(ad, mode));
 // 🚚 / 🚜 Toifalar (catalog.CATEGORIES): car — yengil, truck — yuk mashinasi, special — maxsus texnika
 const CATS = catalog.CATEGORIES;
 const adCat = (ad) => (ad && CATS[ad.category] ? ad.category : "car");
@@ -1933,17 +1958,19 @@ function buildAdCaption(ad, priceBadge = "") {
     `📅 <b>Yili:</b> ${ad.year}\n` + (adCat(ad) === "special" ? `⏱ <b>Ishlagan:</b> ${mileageTxt(ad)}\n` : `👣 <b>Probeg:</b> ${kmText(ad.probeg)}\n`) + (capacityTxt(ad) ? `🏋️ <b>Yuk ko'tarish:</b> ${capacityTxt(ad)}\n` : "") +
     `💎 <b>Kraska:</b> ${ad.paint}\n🎨 <b>Rangi:</b> ${ad.color}\n` +
     `⚙️ <b>Korobka:</b> ${ad.trans}\n⛽ <b>Yoqilg'i:</b> ${ad.fuel}\n`;
+  if (isRentAd(ad)) caption += RENT.plain(ad) + "\n";
   if (ad.history && ad.history !== "Ko'rsatilmagan") caption += `🛠 <b>Tarixi:</b> ${ad.history}\n`;
   if (ad.barter && ad.barter !== "Yo'q") caption += `🔄 <b>Barter:</b> ${ad.barter}\n`;
   if (ad.nasiya && ad.nasiya !== "Yo'q") caption += `💳 <b>Nasiya:</b> ${ad.nasiya}\n`;
   if (ad.dealer_offer) caption += `\n🎁 <b>MAXSUS TAKLIF:</b>\n${ad.dealer_offer}\n`;
-  caption += `💰 <b>Narxi:</b> ${priceTxt(ad)}${priceBadge}\n☎️ <b>Tel:</b> +${ad.phone}\n🚩 <b>Viloyat:</b> ${ad.region}`;
+  caption += `💰 <b>Narxi:</b> ${priceTxt(ad)}${priceBadge}\n☎️ <b>Tel:</b> +${ad.phone}${ad.phone2 ? ", +" + ad.phone2 : ""}\n🚩 <b>Viloyat:</b> ${ad.region}`;
   if (ad.videoId) caption += `\n🎥 <i>(Ushbu e'londa video-obzor mavjud!)</i>`;
   return caption;
 }
 
 // Ko'rib chiqish oynasi uchun narx tahlili (shu modelning o'rtacha narxiga solishtiradi)
 async function getPreviewPriceBadge(ad) {
+  if (isRentAd(ad)) return "";
   try {
     const c = await market.compareAd(ad);
     if (!c) return " ❔ (bozor narxi: ma'lumot kam)";
@@ -2024,6 +2051,8 @@ async function submitNewAdToAdmin({ ad, userId, firstName, source = "bot", recei
   const adId = result.insertId;
   if (ad.price_uzs) await db.execute("UPDATE ads SET price_uzs = ? WHERE id = ?", [ad.price_uzs, adId]).catch(() => {});
   if (adCat(ad) !== "car" || ad.capacity || ad.hours) await db.execute("UPDATE ads SET category = ?, capacity = ?, hours = ? WHERE id = ?", [adCat(ad), ad.capacity || null, ad.hours || null, adId]).catch(() => {});
+  if (ad.phone2) await db.execute("UPDATE ads SET phone2 = ? WHERE id = ?", [ad.phone2, adId]).catch(() => {});
+  if (isRentAd(ad)) await db.execute("UPDATE ads SET deal_type = 'rent', rent_json = ?, rent_status = 'free' WHERE id = ?", [JSON.stringify(ad.rent_json && typeof ad.rent_json === "object" ? ad.rent_json : RENT.parse(ad) || {}), adId]).catch(() => {});
   const paidText = receiptFileId ? `\n💳 <b>Pullik e'lon: ${somFmt(getPrice("ad"))}</b> — chek pastda. Qabul qilsangiz, to'lov tasdiqlangan bo'ladi.` : "";
 
   const urgentText = ad.urgent ? "\n\n🔥 <b>DIQQAT: Foydalanuvchi «Qaynoq narx» maqomini so'ragan!</b>" : "";
@@ -2042,7 +2071,7 @@ async function submitNewAdToAdmin({ ad, userId, firstName, source = "bot", recei
   // Rasm izohi 1024 belgidan oshmasligi kerak — oshsa faqat admin ko'radigan matnda "Tarixi" ni qisqartiramiz
   // 🛡 Avto-ogohlantirishlar (narx juda past, rasm takrori, bloklangan raqam)
   let warnTextAdm = "";
-  try { const w = kanal.warnText(await kanal.adWarnings({ id: adId, userId, carDetails: fullCarName, model_id: ad.model_id, year: ad.year, price: ad.price, transmission: ad.trans, photoId: ad.photos.join(","), phone: ad.phone })); if (w) warnTextAdm = `\n\n⚠️ <b>Diqqat:</b>\n${w}`; } catch (e) {}
+  try { const w = kanal.warnText(await kanal.adWarnings({ id: adId, userId, carDetails: fullCarName, model_id: ad.model_id, year: ad.year, price: ad.price, deal_type: ad.deal_type, category: adCat(ad), transmission: ad.trans, photoId: ad.photos.join(","), phone: ad.phone })); if (w) warnTextAdm = `\n\n⚠️ <b>Diqqat:</b>\n${w}`; } catch (e) {}
   const makeCaption = (a) => `🆔 <b>ID: ${adId}</b>\n\n${buildAdCaption(a, priceBadge)}\n\n👤 Foydalanuvchi: ${userLink}${countText}${urgentText}${sourceText}${paidText}${warnTextAdm}`;
   let adminCaption = makeCaption(ad);
   if (adminCaption.length > 1000 && ad.history && ad.history !== "Ko'rsatilmagan") {
@@ -2147,6 +2176,7 @@ setInterval(() => offers.expire(), 30 * 60 * 1000).unref();
 const offerCounterWait = new Map(); // userId -> { offerId, until }
 // Yangi e'lon kanalga chiqqanda — mos obunachilarga
 async function notifyAlertsForAd(ad, channelMsgId) {
+  if (isRentAd(ad)) return; // 🔑 obunalar sotuv narxi bo'yicha — ijara e'lonlari yuborilmaydi
   try {
     const [alerts] = await db.execute("SELECT * FROM alerts");
     const adPrice = parseInt(String(ad.price).replace(/\D/g, ""), 10) || 0;
@@ -2251,7 +2281,7 @@ function channelShareLink(msgId) {
 // E'lon kanalning o'zida to'liq ko'rinadi (rasm + barcha ma'lumot) — tugmalar faqat qo'shimcha imkoniyat,
 // hech kim ilovaga o'tishga majbur emas. Ixcham, 2 qator:
 //   [ ❤️ Saqlash ] [ ➕ E'lon berish ]   ← ikkalasi ham botda ochiladi
-//   [ 📱 Ilovada ochish ]                ← ixtiyoriy
+//   [ 📲 Telegram'da ochish ]                ← ixtiyoriy
 // Admin panel → ⏰ Avto-xabarlar → «E'lon postining o'zida»: har birini yoqish/o'chirish.
 // «↗️ Ulashish» va «👤 Admin» sukut bo'yicha o'chiq (Telegram'da har bir post yonida o'zining ↪ tugmasi bor).
 // msgId — kanal xabarining ID si (ulashish havolasi uchun kerak).
@@ -2262,7 +2292,8 @@ const AD_CHANNEL_MARKUP = (adId, msgId = null) => {
   if (isAutoOn("btn_sell")) kb.url("➕ E'lon berish", sellUrl());
   kb.row();
   const extra = [];
-  if (APP_IN_CHANNEL && isAutoOn("btn_app")) extra.push(["📱 Ilovada ochish", miniAppLink(`ad_${adId}`)]);
+  if (APP_IN_CHANNEL && adDealCache.get(Number(adId)) === "rent" && isAutoOn("rent_requests")) extra.push(["🔑 Ijaraga so'rov", miniAppLink(`rq_${adId}`)]);
+  if (APP_IN_CHANNEL && isAutoOn("btn_app")) extra.push(["📲 Telegram'da ochish", miniAppLink(`ad_${adId}`)]);
   if (msgId && isAutoOn("share_btn")) extra.push(["↗️ Ulashish", channelShareLink(msgId)]);
   if (isAutoOn("btn_admin")) extra.push(["👤 Admin", "https://t.me/uzdev75"]);
   if (extra.length) { extra.forEach(([text, url]) => kb.url(text, url)); kb.row(); }
@@ -2275,7 +2306,9 @@ function adChannelMarkupNew(adId, msgId) {
   const owner = adOwnerCache.get(Number(adId));
   const r1 = [];
   if (APP_IN_CHANNEL && isAutoOn("btn_app")) r1.push(["📱 Batafsil va rasmlar", miniAppLink(`ad_${adId}`)]);
-  if (APP_IN_CHANNEL && isAutoOn("btn_offer") && isAutoOn("offers") && owner !== ADMIN_ID) r1.push(["💬 Narx taklif", miniAppLink(`of_${adId}`)]);
+  const isRentPost = adDealCache.get(Number(adId)) === "rent";
+  if (APP_IN_CHANNEL && isRentPost && isAutoOn("rent_requests")) r1.push(["🔑 Ijaraga so'rov", miniAppLink(`rq_${adId}`)]);
+  else if (APP_IN_CHANNEL && !isRentPost && isAutoOn("btn_offer") && isAutoOn("offers") && owner !== ADMIN_ID) r1.push(["💬 Narx taklif", miniAppLink(`of_${adId}`)]);
   if (r1.length) { r1.forEach(([t, u]) => kb.url(t, u)); kb.row(); }
   kb.url("❤️ Saqlash", `https://t.me/${BOT_LINK_USERNAME}?start=fav_${adId}`);
   if (isAutoOn("btn_similar")) kb.url("🔔 O'xshashi chiqsa", `https://t.me/${BOT_LINK_USERNAME}?start=sim_${adId}`);
@@ -2493,7 +2526,7 @@ async function submitAdEditToAdmin({ adId, ad, userId, firstName, source = "bot"
     [own.ad.id, userId, fullCarName, ad.brand_id || null, ad.model_id || null, ad.year, ad.probeg, ad.paint, ad.color, ad.trans, ad.fuel, ad.price, ad.phone, ad.region, ad.photos.join(","), ad.history || "Ko'rsatilmagan", ad.barter || "Yo'q", ad.nasiya || "Yo'q", ad.dealer_offer || null, ad.videoId || null]
   );
   const editId = result.insertId;
-  await db.execute("UPDATE ad_edits SET price_uzs = ?, category = ?, capacity = ?, hours = ? WHERE editId = ?", [ad.price_uzs || null, adCat(ad), ad.capacity || null, ad.hours || null, editId]).catch(() => {});
+  await db.execute("UPDATE ad_edits SET price_uzs = ?, category = ?, capacity = ?, hours = ?, deal_type = ?, rent_json = ?, phone2 = ? WHERE editId = ?", [ad.price_uzs || null, adCat(ad), ad.capacity || null, ad.hours || null, isRentAd(ad) ? "rent" : "sale", isRentAd(ad) ? JSON.stringify(RENT.parse(ad) || {}) : null, ad.phone2 || null, editId]).catch(() => {});
 
   // Kollaj yasalmasa (Telegram'dan yuklab bo'lmasa) — birinchi rasm file_id bilan yuboriladi, e'lon yo'qolmaydi
   let adminCollage = null;
@@ -2682,6 +2715,12 @@ async function submitSalonAd({ userId, adText, mediaType, mediaId, thumbId = nul
 // 🎁 Referal (do'st taklif qilib bepul UP olish) ma'lumotlari
 let cachedBotUsername = null;
 async function getReferralInfo(userId) {
+  // 🎁 Yangi tizim (referral.js): do'stlar soni va VIP kunlari admin tomonidan sozlanadi
+  if (typeof referral !== "undefined") {
+    const i = await referral.info(userId);
+    const [[u]] = await db.execute("SELECT free_ups FROM users WHERE id = ?", [userId]).catch(() => [[null]]);
+    return { ...i, refLink: i.link, referralCount: i.done, freeUps: (u && u.free_ups) || 0, rulesHtml: i.rules };
+  }
   const [rows] = await db.execute("SELECT referral_count, free_ups FROM users WHERE id = ?", [userId]);
   const user = rows[0] || { referral_count: 0, free_ups: 0 };
   if (!cachedBotUsername) cachedBotUsername = (await bot.api.getMe()).username;
@@ -2857,7 +2896,7 @@ const AUTO_POSTS = [
   { key: "wm_logo", group: "post", btn: "Rasmdagi AvtoBozor belgisi", title: "🏷 Rasm pastida «AvtoBozor» belgisi va kanal manzili", when: "yangi e'lon rasmlarida" },
   { key: "price_vote", group: "post", btn: "«Narxga baho bering» qatori", title: "👇 «Narxga baho bering: 🔥 · 👍 · 🤔»", when: "yangi va tahrirlangan e'lon matnida" },
   { key: "btn_sell", group: "post", btn: "«E'lon berish» tugmasi", title: "➕ «E'lon berish» tugmasi", when: "e'lon ostida, «Saqlash» yonida" },
-  { key: "btn_app", group: "post", btn: "«Ilovada ochish» tugmasi", title: "📱 «Ilovada ochish» tugmasi", when: "2-qator, ixtiyoriy" },
+  { key: "btn_app", group: "post", btn: "«Telegram'da ochish» tugmasi", title: "📲 «Telegram'da ochish» tugmasi (Mini App, hech narsa yuklab olinmaydi)", when: "2-qator, ixtiyoriy" },
   { key: "share_btn", group: "post", btn: "«Ulashish» tugmasi", title: "↗️ «Ulashish» tugmasi", when: "2-qator (Telegram'da ↪ tugmasi bor)" },
   { key: "btn_admin", group: "post", btn: "«Admin» tugmasi", title: "👤 «Admin» tugmasi", when: "2-qator" },
 ];
@@ -2934,6 +2973,7 @@ const kanal = require("./kanal").createKanal({
   getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v),
   WEBAPP_URL, BOT_LINK_USERNAME, miniAppLink: (p) => miniAppLink(p), hashTag, modelTagName: (a) => modelTagName(a), postStyle: () => postStyle(),
   buildTop3Post: () => buildTop3Post(), dealStatus, sellUrl: () => sellUrl(), publishApprovedAd: (id) => publishApprovedAd(id),
+  rentWarnings: (a) => rentSvc.warnings(a),
   fileBuffer: async (fid) => { const f = await bot.api.getFile(fid); return downloadBuffer(`https://api.telegram.org/file/bot${process.env.BOT_TOKEN}/${f.file_path}`); },
 });
 // 💱 /kurs — dollar kursini ko'rish; qo'lda belgilash: /kurs 12900; avtomatikka qaytarish: /kurs auto
@@ -2958,6 +2998,33 @@ const importer = require("./importer").createImporter({
   getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v),
   publishApprovedAd: (id) => publishApprovedAd(id), adminBusy: () => adminAwaiting(), parsePrice: (t, prefer) => parseAdPrice(t, prefer),
 });
+// 🔑 IJARA xizmatlari: bo'sh/band, so'rov, eslatma, kanalda kunlik ro'yxat (rent.js)
+const rentSvc = require("./rent").createRentService({
+  db, bot, ADMIN_ID, CHANNEL_ID, InlineKeyboard, isAutoOn, RENT, getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v),
+  refreshPost: (ad) => refreshChannelCaption(ad), miniAppLink: (p) => miniAppLink(p), sellUrl: () => sellUrl(),
+});
+// 🎁 Do'st taklif qilish: N ta do'st → D kunlik bepul VIP (referral.js)
+const referral = require("./referral").createReferral({
+  db, bot, ADMIN_ID, CHANNEL_ID, InlineKeyboard, isAutoOn, getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v),
+  activatePromo: (ad, kind, days) => activatePromo(ad, kind, days), botUsername: async () => cachedBotUsername || (cachedBotUsername = (await bot.api.getMe()).username),
+});
+// ⚡ Tez sotish: e'lon avtosalonlarga yuboriladi, ular narx taklif qiladi (quicksell.js)
+const quickSell = require("./quicksell").createQuickSell({
+  db, bot, ADMIN_ID, InlineKeyboard, isAutoOn, priceTxt: (a) => priceTxt(a), parsePrice: (t, prefer) => parseAdPrice(t, prefer), miniAppLink: (p) => miniAppLink(p),
+  marketOf: async (ad) => { const c = await market.compareAd(ad); return c && c.ok ? c.median : null; },
+});
+AUTO_POSTS.push({ key: "quick_sell", group: "sotuvchi", btn: "⚡ Tez sotish (salonlarga)", title: "⚡ Sotuvchi e'lonini avtosalonlarga yuboradi, salonlar 48 soat ichida narx taklif qiladi, sotuvchi tanlaydi — raqamlar almashadi", when: "sotuvchi so'raganda" });
+// 🛠 Avto xizmatlar katalogi + 🔍 «Tekshirilgan mashina» (services.js)
+const services = require("./services").createServices({ db, bot, ADMIN_ID, InlineKeyboard, isAutoOn, refreshPost: (ad) => refreshChannelCaption(ad) });
+AUTO_POSTS.push({ key: "services_dir", group: "tizim", btn: "Avto xizmatlar katalogi", title: "🛠 Ilovada avtoservis, diagnostika, evakuator, ehtiyot qismlar... katalogi. Bizneslar ariza yuboradi, admin tasdiqlaydi. 🔍 /tekshirildi ID Servis", when: "Xizmatlar bo'limida" });
+AUTO_POSTS.push({ key: "dealer_cabinet", group: "sotuvchi", btn: "Avtosalon kabineti", title: "🏢 Avtosalonlar uchun kabinet: 30 kunlik statistika, har e'lon bo'yicha ko'rish/qo'ng'iroq, ko'p e'lonni birdaniga boshqarish", when: "ilovada, avtosalonlar uchun" });
+AUTO_POSTS.push({ key: "referral", group: "tizim", btn: "Do'st taklif qilish → bepul VIP", title: "🎁 N ta do'st (kanal + botga obuna) taklif qilsa — e'longa bepul VIP. Son va kunlar: /referal yoki admin panel", when: "doimiy" });
+AUTO_POSTS.push({ key: "rent_digest", group: "kanal", btn: "Ijara: bo'sh mashinalar", title: "🔑 Kanalda «Bugun ijaraga bo'sh mashinalar» ro'yxati — kuniga 2 marta (09:00, 18:30)", when: "09:00 va 18:30", run: () => rentSvc.postDigest() });
+AUTO_POSTS.push({ key: "rent", group: "tizim", btn: "Ijara e'lonlari", title: "🔑 Ijaraga berish e'lonlari (kunlik/oylik narx, zalog, haydovchi, shartlar). Bozorda «Sotuv | Ijara»", when: "e'lon berishda va bozorda" });
+AUTO_POSTS.push({ key: "rent_requests", group: "tizim", btn: "Ijaraga so'rov tugmasi", title: "🔑 Ijara postida «Ijaraga so'rov»: sana va kunni tanlab egasiga yuboradi, rozi bo'lsa raqamlar almashadi", when: "ijara postida" });
+AUTO_POSTS.push({ key: "rent_calendar", group: "tizim", btn: "Ijara kalendari", title: "📅 Ijara e'lonida band kunlar kalendari: egasi kunlarni belgilaydi, qabul qilingan so'rovlar o'zi band bo'ladi, band kunlarga so'rov yuborib bo'lmaydi", when: "ijara e'lonida" });
+AUTO_POSTS.push({ key: "credit_calc", group: "tizim", btn: "E'londa kredit kalkulyatori", title: "💳 Sotuv e'lonida «Kredit / bo'lib to'lash: oyiga qancha?» hisobi (foiz: /kredit buyrug'i bilan)", when: "e'lon sahifasida" });
+AUTO_POSTS.push({ key: "rent_remind", group: "tizim", btn: "Ijara: «hali bo'shmi?» eslatma", title: "🔔 Ijara e'loni egasiga haftada bir marta «mashina hali bo'shmi?» — 🟢 Bo'sh / 🔴 Band", when: "har 7 kunda" });
 AUTO_POSTS.push({ key: "categories", group: "tizim", btn: "Toifalar (yengil/yuk/maxsus)", title: "🚚 E'lon berishda toifa: yengil avtomobil, yuk mashinasi, maxsus texnika. Bozorda toifa filtri", when: "e'lon berishda va bozorda" });
 AUTO_POSTS.push({ key: "som_price", group: "tizim", btn: "So'mda narx", title: "💱 E'lon narxini so'mda ham kiritish (kanalda ≈ $ bilan). Kurs: /kurs", when: "e'lon berishda" });
 AUTO_POSTS.push({ key: "import", group: "tizim", btn: "Import (forward)", title: "📥 Boshqa kanaldagi e'lonni botga forward qilsangiz — o'qib, tekshirib, kanalga joylashga tayyorlaydi (/import)", when: "forward qilganingizda" });
@@ -2967,7 +3034,9 @@ const BASE_TIMELINE = [
   { time: "10:00", key: "weekly_analytics", title: "Haftalik hisobot", days: [0] },
   { time: "11:00", key: "monthly_years", title: "Yil bo'yicha narx", monthDay: 1 },
   { time: "12:00", key: "remind_new", title: "Sotuvchilarga eslatmalar" },
+  { time: "09:00", key: "rent_digest", title: "Ijara: bo'sh mashinalar" },
   { time: "13:00", key: "sellcall13", title: "«E'lon bering»" },
+  { time: "18:30", key: "rent_digest", title: "Ijara: bo'sh mashinalar" },
   { time: "15:00", key: "weekly_chart", title: "Narx dinamikasi", days: [0] },
   { time: "17:00", key: "weekly_numbers", title: "Hafta raqamlarda", days: [6] },
   { time: "18:00", key: "weekly_topsearch", title: "Top qidiruvlar", days: [0] },
@@ -4172,7 +4241,7 @@ bot.callbackQuery("admin_send_7day", async (ctx) => {
 
   try {
       const [ads7] = await db.execute(
-          "SELECT id, userId, carDetails FROM ads WHERE status = 'active' AND userId != ? AND DATEDIFF(CURDATE(), DATE(created_at)) = 7",
+          "SELECT id, userId, carDetails FROM ads WHERE status = 'active' AND COALESCE(deal_type, 'sale') = 'sale' AND userId != ? AND DATEDIFF(CURDATE(), DATE(created_at)) = 7",
           [ADMIN_ID]
       );
 
@@ -4741,7 +4810,7 @@ async function searchCarConversation(conversation, ctx) {
       // Model ID bo'yicha qidiramiz (ID siz eski e'lonlar — nomi bo'yicha)
       const ads = await conversation.external(async () => {
           const f = catalog.modelFilter(modelId, query);
-          const [rows] = await db.execute(`SELECT * FROM ads WHERE status = 'active' AND ${f.sql}`, f.params);
+          const [rows] = await db.execute(`SELECT * FROM ads WHERE status = 'active' AND ${SALE_SQL} AND ${f.sql}`, f.params);
           return rows;
       });
 
@@ -4957,7 +5026,7 @@ async function createAdConversation(conversation, ctx) {
   });
   let isFullUpdate = false; 
   let updateAdId = null;
-  let step = catsOn() ? "CAT" : "BRAND"; // 🚚 avval toifa (admin paneldan o'chirilsa — to'g'ridan-to'g'ri marka)
+  let step = rentOn() ? "DEAL" : catsOn() ? "CAT" : "BRAND"; // 🔑 avval sotuv/ijara, 🚚 keyin toifa (admin paneldan o'chirilsa — o'tkaziladi)
 
   const cbData = ctx.callbackQuery?.data;
 
@@ -4996,6 +5065,8 @@ async function createAdConversation(conversation, ctx) {
       ad.price = existingAd.price;
       ad.price_uzs = existingAd.price_uzs || null;
       ad.category = existingAd.category || "car"; ad.capacity = existingAd.capacity || null; ad.hours = existingAd.hours || null;
+      ad.deal_type = existingAd.deal_type === "rent" ? "rent" : "sale"; ad.rent_json = RENT.parse(existingAd); ad.phone2 = existingAd.phone2 || null;
+      if (ad.rent_json) ad._ri = JSON.parse(JSON.stringify(ad.rent_json));
       ad.phone = existingAd.phone;
       ad.region = existingAd.region;
       ad.photos = existingAd.photoId.split(",");
@@ -5020,6 +5091,137 @@ async function createAdConversation(conversation, ctx) {
   while (true) {
     let msgPrompt;
     try {
+      // ===== 🔑 Sotuv yoki ijara =====
+      const cancelFlow = async () => { await deleteMsgs(ctx, chatToClean); return ctx.reply("❌ <b>Jarayon to'xtatildi.</b>\n\n💡 Tanlagan bo'limingizni ochish uchun pastdagi tugmani <b>yana bir marta bosing.</b>", { reply_markup: mainMenu, parse_mode: "HTML" }); };
+      // Umumiy savol: matn + tugmalar → javob (bekor qilinsa null)
+      const ask = async (text, kb) => {
+        msgPrompt = await ctx.reply(text, { reply_markup: kb, parse_mode: "HTML" });
+        chatToClean.push(msgPrompt.message_id);
+        const res = await conversation.waitFor(["callback_query:data", "message:text"]);
+        if (res.message) chatToClean.push(res.message.message_id);
+        await safeAnswerCbq(res);
+        if ((res.message?.text && cancelTexts.includes(res.message.text)) || res.callbackQuery?.data === "cancel_ad") return { cancel: true };
+        return { data: res.callbackQuery?.data || null, text: res.message?.text || null };
+      };
+      // Ijarada barter va nasiya so'ralmaydi
+      if (isRentAd(ad) && (step === "BARTER" || step === "NASIYA")) { ad.barter = "Yo'q"; ad.nasiya = "Yo'q"; step = isEditing ? "PREVIEW" : (isDealerUser ? "OFFER" : "URGENT"); continue; }
+      if (step === "DEAL") {
+        const kb = new InlineKeyboard().text("🏷 Sotaman", "deal:sale").text("🔑 Ijaraga beraman", "deal:rent").row().text("❌ Bekor qilish", "cancel_ad");
+        const a = await ask("📝 <b>Nima qilmoqchisiz?</b>\n<i>🔑 Ijara — kunlik, haftalik yoki oylik ijaraga berish</i>", kb);
+        if (a.cancel) { await cancelFlow(); return; }
+        await deleteMsgs(ctx, chatToClean);
+        const m = /^deal:(sale|rent)$/.exec(a.data || ""); if (!m) continue;
+        ad.deal_type = m[1];
+        step = catsOn() ? "CAT" : "BRAND";
+        continue;
+      }
+      // ===== 🔑 Ijara shartlari (narx o'rniga) =====
+      if (step === "RENT_PRICE") {
+        ad._ri = ad._ri || { cur: CUR.enabled() ? "UZS" : "USD", prices: {}, req: {} };
+        const per = adCat(ad) === "car" ? ["day", "week", "month"] : adCat(ad) === "truck" ? ["hour", "trip", "day", "month"] : ["hour", "shift", "day", "month"];
+        if (!ad._rp || !per.includes(ad._rp)) ad._rp = per[0];
+        const RP = require("./rent").PERIODS;
+        const have = Object.keys(ad._ri.prices).filter((k) => ad._ri.prices[k]);
+        const kb = new InlineKeyboard();
+        per.forEach((k) => kb.text(`${k === ad._rp ? "✏️ " : ad._ri.prices[k] ? "✅ " : ""}${RP[k][1]}`, `rp:${k}`));
+        kb.row();
+        if (CUR.enabled()) kb.text(`${ad._ri.cur === "UZS" ? "✅ " : ""}so'm`, "rc:UZS").text(`${ad._ri.cur === "USD" ? "✅ " : ""}$`, "rc:USD").row();
+        if (have.length) kb.text("➡️ Davom etish", "rp_done").row();
+        kb.text("🔙 Orqaga", "back_FUEL").text("❌ Bekor", "cancel_ad");
+        const list = have.length ? "\n\n<b>Kiritilgan:</b>\n" + have.map((k) => `• ${RENT.money(ad._ri.prices[k], ad._ri.cur, false)} / ${RP[k][0]}`).join("\n") : "";
+        const a = await ask(`💰 <b>Ijara narxi — ${RP[ad._rp][1].toLowerCase()}</b> (${ad._ri.cur === "UZS" ? "so'mda" : "dollarda"}):\n<i>Masalan: ${ad._ri.cur === "UZS" ? "350 000 yoki 350 ming" : "30"}. Boshqa muddat uchun ham narx qo'shish mumkin — yuqoridagi tugmani tanlang.</i>${list}`, kb);
+        if (a.cancel) { await cancelFlow(); return; }
+        await deleteMsgs(ctx, chatToClean);
+        if (a.data === "back_FUEL") { step = "FUEL"; continue; }
+        if (a.data && a.data.startsWith("rp:")) { ad._rp = a.data.slice(3); continue; }
+        if (a.data && a.data.startsWith("rc:")) { ad._ri.cur = a.data.slice(3); ad._ri.prices = {}; continue; }
+        if (a.data === "rp_done") { step = "RENT_DRIVER"; continue; }
+        if (a.text) {
+          const chk = RENT.normalize({ ...ad._ri, prices: { [ad._rp]: a.text } }, adCat(ad));
+          if (chk.error) { const m = await ctx.reply("❗️ " + chk.error); chatToClean.push(m.message_id); continue; }
+          ad._ri.prices[ad._rp] = chk.rent.prices[ad._rp];
+          const nxt = per.find((k) => !ad._ri.prices[k]);
+          if (nxt) ad._rp = nxt;
+        }
+        continue;
+      }
+      if (step === "RENT_DRIVER") {
+        const kb = new InlineKeyboard().text("🚗 Haydovchisiz", "rd:no").row().text("🧑‍✈️ Haydovchi bilan", "rd:yes").row().text("🔁 Ikkalasi ham", "rd:both").row().text("🔙 Orqaga", "rback").text("❌ Bekor", "cancel_ad");
+        const a = await ask("🧑‍✈️ <b>Haydovchi bilanmi?</b>", kb);
+        if (a.cancel) { await cancelFlow(); return; }
+        await deleteMsgs(ctx, chatToClean);
+        if (a.data === "rback") { step = "RENT_PRICE"; continue; }
+        const m = /^rd:(no|yes|both)$/.exec(a.data || ""); if (!m) continue;
+        ad._ri.driver = m[1]; step = "RENT_DEPOSIT"; continue;
+      }
+      if (step === "RENT_DEPOSIT") {
+        const kb = new InlineKeyboard().text("Zalogsiz", "rz:0");
+        (ad._ri.cur === "UZS" ? ["1", "2", "3", "5"] : ["100", "200", "300"]).forEach((v) => kb.text(ad._ri.cur === "UZS" ? `${v} mln` : `${v}$`, `rz:${v}`));
+        kb.row().text("🔙 Orqaga", "rback").text("❌ Bekor", "cancel_ad");
+        const a = await ask(`🔒 <b>Zalog (depozit) qancha?</b>\n<i>Tanlang yoki yozing (${ad._ri.cur === "UZS" ? "masalan: 2 mln" : "masalan: 200"})</i>`, kb);
+        if (a.cancel) { await cancelFlow(); return; }
+        await deleteMsgs(ctx, chatToClean);
+        if (a.data === "rback") { step = "RENT_DRIVER"; continue; }
+        let v = a.data && a.data.startsWith("rz:") ? a.data.slice(3) : a.text;
+        if (v == null) continue;
+        v = String(v).toLowerCase();
+        let n = parseFloat(v.replace(/\s/g, "").replace(",", ".").replace(/[^\d.]/g, "")) || 0;
+        if (ad._ri.cur === "UZS" && /mln|млн/.test(v)) n *= 1e6; else if (ad._ri.cur === "UZS" && /ming/.test(v)) n *= 1e3; else if (ad._ri.cur === "UZS" && n > 0 && n < 1000) n *= 1e6;
+        ad._ri.deposit = Math.round(n); step = "RENT_MIN"; continue;
+      }
+      if (step === "RENT_MIN") {
+        const kb = new InlineKeyboard().text("Cheklovsiz", "rm:0");
+        [1, 2, 3, 7, 30].forEach((d) => kb.text(`${d} kun`, `rm:${d}`));
+        kb.row().text("🔙 Orqaga", "rback").text("❌ Bekor", "cancel_ad");
+        const a = await ask("📅 <b>Eng kam ijara muddati?</b>", kb);
+        if (a.cancel) { await cancelFlow(); return; }
+        await deleteMsgs(ctx, chatToClean);
+        if (a.data === "rback") { step = "RENT_DEPOSIT"; continue; }
+        const d = a.data && a.data.startsWith("rm:") ? Number(a.data.slice(3)) : parseInt(String(a.text || "").replace(/\D/g, ""), 10);
+        if (!(d >= 0)) continue;
+        ad._ri.minDays = d; step = "RENT_AREA"; continue;
+      }
+      if (step === "RENT_AREA") {
+        const kb = new InlineKeyboard().text("🏙 Faqat shahar ichida", "ra:city").row().text("🗺 Viloyat ichida", "ra:region").row().text("🇺🇿 O'zbekiston bo'ylab", "ra:uz").row().text("⏭ O'tkazib yuborish", "ra:-").row().text("🔙 Orqaga", "rback").text("❌ Bekor", "cancel_ad");
+        const a = await ask("🗺 <b>Mashinani qayerda ishlatish mumkin?</b>", kb);
+        if (a.cancel) { await cancelFlow(); return; }
+        await deleteMsgs(ctx, chatToClean);
+        if (a.data === "rback") { step = "RENT_MIN"; continue; }
+        const m = /^ra:(city|region|uz|-)$/.exec(a.data || ""); if (!m) continue;
+        ad._ri.area = m[1] === "-" ? "" : m[1]; step = "RENT_COND"; continue;
+      }
+      if (step === "RENT_COND") {
+        const ri = ad._ri; ri.req = ri.req || {};
+        const opts = [
+          ["license", "🪪 Prava kerak", () => ri.req.license, () => { ri.req.license = !ri.req.license; }],
+          ["exp", "⏳ Staj 2+ yil", () => ri.req.exp >= 2, () => { ri.req.exp = ri.req.exp >= 2 ? 0 : 2; }],
+          ["age", "🎂 21 yoshdan", () => ri.req.age >= 21, () => { ri.req.age = ri.req.age >= 21 ? 0 : 21; }],
+          ["passport", "🛂 Pasport kerak", () => ri.req.passport, () => { ri.req.passport = !ri.req.passport; }],
+          ["full", "⛽ To'la bak → to'la", () => ri.fuel === "full", () => { ri.fuel = ri.fuel === "full" ? "" : "full"; }],
+          ["incl", "⛽ Yoqilg'i narxga kiradi", () => ri.fuel === "included", () => { ri.fuel = ri.fuel === "included" ? "" : "included"; }],
+          ["km", "🛣 Kuniga 300 km", () => ri.km === 300, () => { ri.km = ri.km === 300 ? 0 : 300; }],
+          ["ins", "🛡 Sug'urta bor", () => ri.insurance, () => { ri.insurance = !ri.insurance; }],
+          ["dlv", "🚚 Bepul yetkazib berish", () => ri.delivery === "free", () => { ri.delivery = ri.delivery === "free" ? "no" : "free"; }],
+        ];
+        if (adCat(ad) === "truck") opts.push(["loader", "💪 Yuklovchi bilan", () => ri.loader, () => { ri.loader = !ri.loader; }]);
+        if (adCat(ad) === "special") opts.push(["operator", "👷 Operator bilan", () => ri.operator, () => { ri.operator = !ri.operator; }]);
+        const kb = new InlineKeyboard();
+        opts.forEach(([k, t, on], i) => { kb.text(`${on() ? "✅" : "▫️"} ${t.replace(/^\S+ /, "")}`, `rq:${k}`); if (i % 2 === 1) kb.row(); });
+        kb.row().text("➡️ Tayyor", "rq_done").row().text("🔙 Orqaga", "rback").text("❌ Bekor", "cancel_ad");
+        const a = await ask("📋 <b>Qo'shimcha shartlar</b> — keraklilarini belgilang:", kb);
+        if (a.cancel) { await cancelFlow(); return; }
+        await deleteMsgs(ctx, chatToClean);
+        if (a.data === "rback") { step = "RENT_AREA"; continue; }
+        if (a.data && a.data.startsWith("rq:")) { const o = opts.find((x) => x[0] === a.data.slice(3)); if (o) o[3](); continue; }
+        if (a.data !== "rq_done") continue;
+        const fin = RENT.normalize(ri, adCat(ad));
+        if (fin.error) { const m = await ctx.reply("❗️ " + fin.error); chatToClean.push(m.message_id); step = "RENT_PRICE"; continue; }
+        ad.rent_json = fin.rent;
+        const pf = RENT.priceFields(fin.rent); ad.price = pf.price; ad.price_uzs = pf.price_uzs;
+        step = isEditing ? "PREVIEW" : "PHONE";
+        continue;
+      }
+
       if (step === "CAT") {
         // 🚚 / 🚜 Toifa
         const kb = new InlineKeyboard().text("🚗 Yengil avtomobil", "cat:car").row().text("🚚 Yuk mashinasi", "cat:truck").row().text("🚜 Maxsus texnika", "cat:special").row().text("❌ Bekor qilish", "cancel_ad");
@@ -5248,6 +5450,7 @@ else if (step === "MODEL") {
         step = isEditing ? "PREVIEW" : "PRICE";
       }
 
+      else if (step === "PRICE" && isRentAd(ad)) { step = "RENT_PRICE"; continue; }
       else if (step === "PRICE") {
         // 💱 Valyuta: dollar yoki so'm (admin paneldan «So'mda narx» o'chirilsa — faqat dollar)
         if (!ad.priceCur) ad.priceCur = ad.price_uzs ? "UZS" : "USD";
@@ -5298,6 +5501,30 @@ else if (step === "MODEL") {
         if (!normalizedPhone) { const m = await ctx.reply("❗️ To'g'ri raqam kiriting (masalan: 901234567)."); chatToClean.push(m.message_id); continue; }
 
         ad.phone = normalizedPhone;
+        await safeAnswerCbq(res);
+        await deleteMsgs(ctx, chatToClean);
+        step = "PHONE2";
+      }
+
+      // ☎️ Ikkinchi raqam (ixtiyoriy, eng ko'pi 2 ta)
+      else if (step === "PHONE2") {
+        const kb = new InlineKeyboard().text("⏭ Yo'q, bitta raqam yetarli", "skip_phone2");
+        if (ad.phone2) kb.row().text("🗑 2-raqamni o'chirish", "del_phone2");
+        kb.row().text("🔙 Orqaga", "back_PHONE").text("❌ Bekor", "cancel_ad");
+        msgPrompt = await ctx.reply(`☎️ <b>Ikkinchi raqam qo'shasizmi?</b>\n<i>Masalan, oila a'zosi yoki ishxona raqami. Xaridor ikkalasini ham ko'radi.</i>${ad.phone2 ? `\n\nHozir: <code>+${ad.phone2}</code>` : ""}`, { reply_markup: kb, parse_mode: "HTML" });
+        chatToClean.push(msgPrompt.message_id);
+        const res = await conversation.waitFor(["callback_query:data", "message:text", "message:contact"]);
+        if (res.message) chatToClean.push(res.message.message_id);
+        if (res.message?.text && cancelTexts.includes(res.message.text)) { await deleteMsgs(ctx, chatToClean); return ctx.reply("❌ <b>Jarayon to'xtatildi.</b>\n\n💡 Tanlagan bo'limingizni ochish uchun pastdagi tugmani <b>yana bir marta bosing.</b>", { reply_markup: mainMenu, parse_mode: "HTML" }); }
+        if (res.callbackQuery?.data === "cancel_ad") break;
+        if (res.callbackQuery?.data === "back_PHONE") { step = "PHONE"; await safeAnswerCbq(res); await deleteMsgs(ctx, chatToClean); continue; }
+        if (res.callbackQuery?.data === "del_phone2") ad.phone2 = null;
+        else if (res.callbackQuery?.data !== "skip_phone2") {
+          const p2 = normalizePhone(res.message?.contact ? res.message.contact.phone_number : res.message?.text);
+          if (!p2) { const m = await ctx.reply("❗️ To'g'ri raqam kiriting (masalan: 901234567) yoki «Yo'q» ni bosing."); chatToClean.push(m.message_id); continue; }
+          if (p2 === ad.phone) { const m = await ctx.reply("❗️ Bu birinchi raqam bilan bir xil."); chatToClean.push(m.message_id); continue; }
+          ad.phone2 = p2;
+        }
         await safeAnswerCbq(res);
         await deleteMsgs(ctx, chatToClean);
         step = isEditing ? "PREVIEW" : "REGION";
@@ -6760,36 +6987,8 @@ bot.on("chat_member", async (ctx) => {
   if (["left", "kicked"].includes(oldStatus) && ["member", "administrator", "creator"].includes(newStatus)) {
       joined = 1;
 
-      // ==============================================================
-      // 🏆 REFERAL UCHUN BALL BERISH (FAQAT KANALGA QO'SHILGANDA)
-      // ==============================================================
-      try {
-          const joinedUserId = ctx.chatMember.new_chat_member.user.id;
-          // Bu foydalanuvchini kimdir taklif qilganmi yoki o'zi kirdimi tekshiramiz
-          const [userRows] = await db.execute("SELECT referred_by, is_referral_counted FROM users WHERE id = ?", [joinedUserId]);
-          
-          if (userRows.length > 0) {
-              const u = userRows[0];
-              // Agar kimdir taklif qilgan bo'lsa va hali ball berilmagan bo'lsa
-              if (u.referred_by && u.is_referral_counted === 0) {
-                  // Taklif qilgan odamga ballarini qo'shamiz
-                  await db.execute("UPDATE users SET referral_count = referral_count + 1, contest_score = contest_score + 1 WHERE id = ?", [u.referred_by]);
-                  
-                  // Ball berilganini belgilab qo'yamiz (qayta-qayta chiqaversa ball berilmasligi uchun)
-                  await db.execute("UPDATE users SET is_referral_counted = 1 WHERE id = ?", [joinedUserId]);
-                  
-                  // Taklif qilgan odamni tabriklaymiz
-                  await bot.api.sendMessage(
-                      u.referred_by, 
-                      "🎉 <b>Tabriklaymiz!</b> Sizning havolangiz orqali do'stingiz kanalimizga obuna bo'ldi va sizga <b>+1 ball</b> qo'shildi!", 
-                      { parse_mode: "HTML" }
-                  ).catch(() => {}); // Bloklagan bo'lsa xato bermasligi uchun
-              }
-          }
-      } catch (e) {
-          console.error("Referal ball berishda xatolik:", e);
-      }
-      // ==============================================================
+      // 🎁 Referal: do'st kanalga qo'shildi → taklif qilganga hisoblanadi (referral.js)
+      referral.onChannelJoin(ctx.chatMember.new_chat_member.user.id).catch(() => {});
   }
   // Foydalanuvchi chiqib ketdi
   else if (["member", "administrator", "creator"].includes(oldStatus) && ["left", "kicked"].includes(newStatus)) {
@@ -6865,32 +7064,8 @@ bot.command("start", async (ctx) => {
   }
   // 🔔 «O'xshashi chiqsa» — kanal postidan bitta bosishda obuna
   if (payload && payload.startsWith("sim_")) await subscribeSimilar(ctx, parseInt(payload.slice(4), 10));
-  // 2. REFERAL (Taklif) logikasi
-  if (isNewUser && payload && payload.startsWith("ref_")) {
-      const referrerId = parseInt(payload.split("_")[1]);
-      if (referrerId && referrerId !== ctx.from.id) {
-          try {
-              // Taklif qilgan odamning hisobini 1 taga oshiramiz
-              // Odamga darhol ball bermaymiz, shunchaki kim taklif qilganini bazaga yozib qo'yamiz
-            if (referrerId != ctx.from.id) {
-                await db.execute("UPDATE users SET referred_by = ? WHERE id = ? AND is_referral_counted = 0", [referrerId, ctx.from.id]);
-            }
-              const [refRows] = await db.execute("SELECT referral_count FROM users WHERE id = ?", [referrerId]);
-              
-              if (refRows[0]) {
-                  const count = refRows[0].referral_count;
-                  if (count % 5 === 0) {
-                      // 5 ta odam yig'di, bonus beramiz!
-                      await db.execute("UPDATE users SET free_ups = free_ups + 1 WHERE id = ?", [referrerId]);
-                      await bot.api.sendMessage(referrerId, `🎉 <b>TABRIKLAYMIZ!</b>\n\nSiz 5 ta do'stingizni taklif qildingiz va <b>1 ta BEPUL E'LON KO'TARISH (UP)</b> bonusini qo'lga kiritdingiz! 🚀\n\nBonusni ishlatish uchun <b>"📂 Mening e'lonlarim"</b> bo'limiga kiring.`, { parse_mode: "HTML" });
-                  } else {
-                      const qoldi = 5 - (count % 5);
-                      await bot.api.sendMessage(referrerId, `👤 <b>Sizning taklif havolangiz orqali yangi do'stingiz botga qo'shildi!</b>\nJami takliflaringiz: <b>${count} ta.</b>\n\nYana <b>${qoldi} ta</b> do'stingizni taklif qilsangiz Bepul VIP (UP) olasiz!`, { parse_mode: "HTML" });
-                  }
-              }
-          } catch(e) { console.error(e); }
-      }
-  }
+  // 2. 🎁 REFERAL (referral.js): do'st faqat kanalga obuna bo'lgach hisoblanadi
+  try { await referral.onStart(ctx, payload, isNewUser); } catch (e) { console.error("referal:", e.message); }
 
   const welcomeText = 
     `🚗 <b>Avto-bozorimizga xush kelibsiz!</b>\n\n` +
@@ -7156,6 +7331,38 @@ bot.callbackQuery("admin_dash", async (ctx) => {
   await ctx.answerCallbackQuery({ text: "📟 Panel yuborilmoqda..." }).catch(() => {});
   await sendAdminDash(ctx.chat?.id || ADMIN_ID);
 });
+// 💳 E'londagi kredit kalkulyatori uchun standart yillik foiz: /kredit 24
+bot.command("kredit", async (ctx) => {
+  if (ctx.from.id !== ADMIN_ID) return;
+  const v = parseFloat(String(ctx.match || "").replace(",", "."));
+  if (Number.isFinite(v) && v >= 0 && v <= 80) await setBotSetting("credit:rate", String(v));
+  const cur = botSettings.get("credit:rate") || "24";
+  await ctx.reply(`💳 E'londagi kredit kalkulyatori: standart yillik foiz <b>${cur}%</b> (foydalanuvchi o'zgartira oladi).\n<i>O'zgartirish: /kredit 22</i>`, { parse_mode: "HTML" });
+});
+// ⚡ Tez sotish (botdan)
+bot.callbackQuery(/^qs_start:(\d+)$/, async (ctx) => {
+  const id = Number(ctx.match[1]);
+  await ctx.answerCallbackQuery().catch(() => {});
+  await ctx.reply(`⚡ <b>Tez sotish</b>\n\nE'loningiz botimizdagi <b>tasdiqlangan avtosalonlarga</b> yuboriladi. Ular ${quickSell.HOURS} soat ichida o'z narxini taklif qiladi, bot har bir taklifni sizga yuboradi.\n\n✅ Eng yaxshisini tanlasangiz — salon raqami sizga, sizning raqamingiz salonga yuboriladi.\n❗️ Hech narsa majburiy emas: taklif yoqmasa, tanlamaysiz. Kanaldagi e'loningiz ham turaveradi.`, {
+    parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🚀 Salonlarga yuborish", `qs_go:${id}`).row().text("❌ Kerak emas", "qs_no"),
+  });
+});
+bot.callbackQuery("qs_no", async (ctx) => { await ctx.answerCallbackQuery().catch(() => {}); await ctx.deleteMessage().catch(() => {}); });
+bot.callbackQuery(/^qs_go:(\d+)$/, async (ctx) => {
+  const r = await quickSell.start(ctx.from.id, Number(ctx.match[1])).catch((e) => ({ ok: false, error: e.message }));
+  await ctx.answerCallbackQuery({ text: r.ok ? "✅ Yuborildi" : r.error, show_alert: !r.ok }).catch(() => {});
+  if (r.ok) await ctx.editMessageText(r.already ? "⏳ Bu e'lon bo'yicha so'rov allaqachon ochiq — takliflar kelishini kuting." : `✅ <b>${r.sent} ta avtosalonga yuborildi!</b>\nTakliflar kelishi bilan bot sizga xabar beradi (${quickSell.HOURS} soat ichida).`, { parse_mode: "HTML" }).catch(() => {});
+});
+// 🔑 Ijara e'lonini yopish (sotildi o'rniga): kanaldagi post o'chiriladi
+bot.callbackQuery(/^rent_close:(\d+)$/, async (ctx) => {
+  const id = Number(ctx.match[1]);
+  const [[ad]] = await db.execute("SELECT * FROM ads WHERE id = ? AND status = 'active' AND deal_type = 'rent'", [id]);
+  if (!ad || (Number(ad.userId) !== ctx.from.id && ctx.from.id !== ADMIN_ID)) return ctx.answerCallbackQuery({ text: "E'lon topilmadi" }).catch(() => {});
+  await db.execute("UPDATE ads SET status = 'expired' WHERE id = ?", [id]);
+  if (ad.channelMsgId) await bot.api.deleteMessage(CHANNEL_ID, Number(ad.channelMsgId)).catch(() => {});
+  await ctx.answerCallbackQuery({ text: "✅ Ijara e'loni yopildi" }).catch(() => {});
+  await ctx.editMessageText(`✅ <b>Ijara e'loni #${id} yopildi</b> va kanaldan olindi.\nQayta berish uchun — «📝 E'lon berish».`, { parse_mode: "HTML" }).catch(() => {});
+});
 // 3. Bitta e'lonni tanlaganda uning menyusini chiqarish
 bot.callbackQuery(/^manage_ad:(\d+)/, async (ctx) => {
   const adId = ctx.match[1];
@@ -7167,10 +7374,11 @@ bot.callbackQuery(/^manage_ad:(\d+)/, async (ctx) => {
   const [[u]] = await db.execute("SELECT free_ups FROM users WHERE id = ?", [ctx.from.id]);
   const freeUps = u ? u.free_ups : 0;
 
-  const kb = new InlineKeyboard()
-    .text("💰 Sotildi", `sold_req:${ad.id}`)
-    .text("📉 Narxni tushirish", `edit_price:${ad.id}`).row()
-    .text("✏️ To'liq tahrirlash", `full_edit_req:${ad.id}`).row()
+  const kb = new InlineKeyboard();
+  if (isRentAd(ad)) kb.text(`${ad.rent_status === "busy" ? "" : "✅ "}🟢 Bo'sh`, `rs:free:${ad.id}`).text(`${ad.rent_status === "busy" ? "✅ " : ""}🔴 Band`, `rs:busy:${ad.id}`).row().text("🔴 1 haftaga band", `rs:b7:${ad.id}`).text("🗑 Ijarani yopish", `rent_close:${ad.id}`).row();
+  else kb.text("💰 Sotildi", `sold_req:${ad.id}`).text("📉 Narxni tushirish", `edit_price:${ad.id}`).row();
+  if (!isRentAd(ad) && isAutoOn("quick_sell")) kb.text("⚡ Tez sotish — salonlar narx bersin", `qs_start:${ad.id}`).row();
+  kb.text("✏️ To'liq tahrirlash", `full_edit_req:${ad.id}`).row()
     .text("🚀 E'lonni ko'tarish (VIP, TOP, Shoshilinch...)", `promo_menu:${ad.id}`).row()
     .text("📊 Statistika kartasi", `stat_w:${ad.id}`).row();
 
@@ -7184,7 +7392,7 @@ bot.callbackQuery(/^manage_ad:(\d+)/, async (ctx) => {
   const vipLine = PROMO_KINDS.filter((k) => tsActive(ad[PROMOS[k].col])).map((k) => `\n${PROMOS[k].title}: ${fmtTash(ad[PROMOS[k].col])} gacha`).join("");
   const todayN = (await todayViews([Number(ad.id)])).get(Number(ad.id)) || 0;
   const viewsLine = `\n👁 <b>Ko'rishlar:</b> ${Number(ad.views) || 0}${todayN ? ` (bugun +${todayN})` : ""} · 📞 ${Number(ad.contacts) || 0}`;
-  const text = `🆔 <b>ID: ${ad.id}</b>\n🚗 <b>Mashina: ${ad.carDetails}</b>\n💰 <b>Narxi: ${priceTxt(ad)}</b>${vipLine}${viewsLine}${votesLine}\n\n👇 <i>Kerakli amalni tanlang:</i>`;
+  const text = `🆔 <b>ID: ${ad.id}</b>\n🚗 <b>Mashina: ${ad.carDetails}</b>\n💰 <b>Narxi: ${priceTxt(ad)}</b>${isRentAd(ad) ? `\n🔑 <b>Ijara holati:</b> ${RENT.statusText(ad)}` : ""}${vipLine}${viewsLine}${votesLine}\n\n👇 <i>Kerakli amalni tanlang:</i>`;
   
   await ctx.answerCallbackQuery().catch(()=>{});
   await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb });
@@ -7215,28 +7423,7 @@ bot.hears("🔔 Obunalarim", async (ctx) => {
   }
 });
 bot.hears("🎁 Bepul VIP (UP)", async (ctx) => {
-  if (!(await isSubscribed(ctx))) return askForSub(ctx);
-
-  // Havola va statistika — umumiy funksiya (Mini App ham shuni ko'rsatadi)
-  const ref = await getReferralInfo(ctx.from.id);
-  const user = { referral_count: ref.referralCount, free_ups: ref.freeUps };
-  const refLink = ref.refLink;
-  const qoldi = ref.left;
-
-  const text = 
-    `🎁 <b>BEPUL E'LON KO'TARISH (VIP)</b>\n\n` +
-    `Do'stlaringizni botimizga taklif qiling va har 5 ta do'stingiz uchun e'loningizni kanalda tekinga <b>ENG TEPAGA (UP)</b> ko'tarish imkoniyatini qo'lga kiriting!\n\n` +
-    `📊 <b>SIZNING STATISTIKANGIZ:</b>\n` +
-    `👥 Taklif qilgan do'stlaringiz: <b>${user.referral_count} ta</b>\n` +
-    `🚀 Ishlatilmagan VIP bonuslaringiz: <b>${user.free_ups} ta</b>\n` +
-    `⏳ Keyingi bonusgacha: <b>${qoldi} ta odam qoldi</b>\n\n` +
-    `👇 <b>Sizning shaxsiy taklif havolangiz:</b>\n` +
-    `<code>${refLink}</code>\n\n` +
-    `<i>Shu havolani do'stlaringizga va gruppalarga tarqating!</i>`;
-
-  const kb = new InlineKeyboard().url("📤 Do'stlarga yuborish", ref.shareUrl);
-  
-  await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
+  await referral.showMenu(ctx); // 🎁 shartlar, natija, havola, «VIP olish»
 });
 bot.hears("🧮 Mashina narxini aniqlash", async (ctx) => {
   if (!(await isSubscribed(ctx))) return askForSub(ctx);
@@ -7599,7 +7786,8 @@ bot.callbackQuery(/^approve_edit:(\d+)/, async (ctx) => {
         `UPDATE ads SET carDetails=?, brand_id=?, model_id=?, year=?, probeg=?, paint=?, color=?, transmission=?, fuel=?, price=?, phone=?, region=?, photoId=?, history=?, barter=?, nasiya=?, dealer_offer=?, videoId=? WHERE id=?`,
         [editData.carDetails, editData.brand_id || null, editData.model_id || null, editData.year, editData.probeg, editData.paint, editData.color, editData.transmission, editData.fuel, editData.price, editData.phone, editData.region, editData.photoId, editData.history || "Ko'rsatilmagan", editData.barter || "Yo'q", editData.nasiya || "Yo'q", editData.dealer_offer || null, editData.videoId || null, oldAd.id]
     );
-    await db.execute("UPDATE ads SET price_uzs = ?, category = ?, capacity = ?, hours = ? WHERE id = ?", [editData.price_uzs || null, adCat(editData), editData.capacity || null, editData.hours || null, oldAd.id]).catch(() => {});
+    await db.execute("UPDATE ads SET price_uzs = ?, category = ?, capacity = ?, hours = ?, phone2 = ? WHERE id = ?", [editData.price_uzs || null, adCat(editData), editData.capacity || null, editData.hours || null, editData.phone2 || null, oldAd.id]).catch(() => {});
+    if (editData.deal_type === "rent") await db.execute("UPDATE ads SET deal_type = 'rent', rent_json = ? WHERE id = ?", [editData.rent_json, oldAd.id]).catch(() => {});
 
     await db.execute("DELETE FROM ad_edits WHERE editId = ?", [editId]);
     if (fs.existsSync(collagePath)) fs.unlinkSync(collagePath);
@@ -7925,7 +8113,7 @@ async function buildWeeklyReport() {
     const lines = [];
     if (top.length) {
       const ids = top.map((r) => Number(r.model_id));
-      const [hist] = await db.execute(`SELECT model_id, year, price, transmission, status, created_at FROM ads WHERE model_id IN (${ids.map(() => "?").join(",")}) AND status IN ('active', 'sold') AND created_at >= NOW() - INTERVAL 35 DAY`, ids);
+      const [hist] = await db.execute(`SELECT model_id, year, price, transmission, status, created_at FROM ads WHERE ${SALE_SQL} AND model_id IN (${ids.map(() => "?").join(",")}) AND status IN ('active', 'sold') AND created_at >= NOW() - INTERVAL 35 DAY`, ids);
       for (const r of top) {
         const mid = Number(r.model_id), m = catalog.modelById(mid);
         if (!m) continue;
@@ -7968,7 +8156,7 @@ async function buildWeeklyReport() {
 
   // 🔥 Haftaning eng yaxshi takliflari (bozor narxidan eng ko'p arzon)
   try {
-    const [fresh] = await db.execute("SELECT * FROM ads WHERE status = 'active' AND channelMsgId IS NOT NULL AND created_at >= NOW() - INTERVAL 7 DAY ORDER BY id DESC LIMIT 300");
+    const [fresh] = await db.execute("SELECT * FROM ads WHERE status = 'active' AND " + SALE_SQL + " AND channelMsgId IS NOT NULL AND created_at >= NOW() - INTERVAL 7 DAY ORDER BY id DESC LIMIT 300");
     const deals = [];
     for (const ad of fresh) {
       const c = await market.compareAd(ad).catch(() => null);
@@ -8147,7 +8335,7 @@ async function sendDailyTop3() {
   return publishChartPost("top3");
 }
 async function buildTop3Post() {
-  const [rows] = await db.execute("SELECT * FROM ads WHERE status = 'active' AND channelMsgId IS NOT NULL AND created_at >= NOW() - INTERVAL 24 HOUR ORDER BY id DESC LIMIT 300");
+  const [rows] = await db.execute("SELECT * FROM ads WHERE status = 'active' AND " + SALE_SQL + " AND channelMsgId IS NOT NULL AND created_at >= NOW() - INTERVAL 24 HOUR ORDER BY id DESC LIMIT 300");
   if (!rows.length) return null;
   const scored = [];
   for (const ad of rows) {
@@ -8404,7 +8592,7 @@ async function runAutomations() {
 
       // 1. AQLLI MASLAHATCHI (5 KUNLIK)
       const [ads5] = !isAutoOn("remind_price5") ? [[]] : await db.execute(
-          "SELECT id, userId, carDetails FROM ads WHERE status = 'active' AND userId != ? AND DATEDIFF(CURDATE(), DATE(created_at)) = 5",
+          "SELECT id, userId, carDetails FROM ads WHERE status = 'active' AND COALESCE(deal_type, 'sale') = 'sale' AND userId != ? AND DATEDIFF(CURDATE(), DATE(created_at)) = 5",
           [ADMIN_ID]
       );
       for (let ad of ads5) {
@@ -8419,7 +8607,7 @@ async function runAutomations() {
       // ================= YANGILANISH =================
       // 2. TEPAGA KO'TARISH TAKLIFI (7 KUNLIK) VA ADMINGA HISOBOT
       const [ads7] = !isAutoOn("remind_up7") ? [[]] : await db.execute(
-          "SELECT id, userId, carDetails FROM ads WHERE status = 'active' AND userId != ? AND DATEDIFF(CURDATE(), DATE(created_at)) = 7",
+          "SELECT id, userId, carDetails FROM ads WHERE status = 'active' AND COALESCE(deal_type, 'sale') = 'sale' AND userId != ? AND DATEDIFF(CURDATE(), DATE(created_at)) = 7",
           [ADMIN_ID]
       );
       
@@ -8745,7 +8933,7 @@ setInterval(checkVipExpiry, 10 * 60 * 1000).unref();
 setTimeout(checkVipExpiry, 60 * 1000).unref();
 
 setInterval(() => runScheduledPosts(new Date()), 60 * 1000 * 30);
-module.exports = { importer, kanal, publishApprovedAd, recentActions, BASE_TIMELINE, AUTO_POSTS, pmPublish, pmTick, pmParseWhen, postStyle, buildChannelCaption, renderAdImage, updateChannelPost, refreshChannelCaption, AD_CHANNEL_MARKUP_FN: (...a) => AD_CHANNEL_MARKUP(...a), offers, offerCounterWait, buildWeeklyReport, sendWeeklyAnalytics, CHART_POSTS, publishChartPost, charts, nudgeLowViewAds, loadBotSettings, alertMatchesAd, notifyAlertsForAd, flushNotifyQueue, deliverNotice, runScheduledPosts, addPriceVoteLine, AD_CHANNEL_MARKUP, checkVipExpiry, changeAdPrice, useFreeUp, finishSalonAppAds, downloadBuffer, createCollage, submitNewAdToAdmin }; // testlar uchun
+module.exports = { services, quickSell, referral, RENT, rentSvc, buildRentCaption, importer, kanal, publishApprovedAd, recentActions, BASE_TIMELINE, AUTO_POSTS, pmPublish, pmTick, pmParseWhen, postStyle, buildChannelCaption, renderAdImage, updateChannelPost, refreshChannelCaption, AD_CHANNEL_MARKUP_FN: (...a) => AD_CHANNEL_MARKUP(...a), offers, offerCounterWait, buildWeeklyReport, sendWeeklyAnalytics, CHART_POSTS, publishChartPost, charts, nudgeLowViewAds, loadBotSettings, alertMatchesAd, notifyAlertsForAd, flushNotifyQueue, deliverNotice, runScheduledPosts, addPriceVoteLine, AD_CHANNEL_MARKUP, checkVipExpiry, changeAdPrice, useFreeUp, finishSalonAppAds, downloadBuffer, createCollage, submitNewAdToAdmin }; // testlar uchun
 
 // ==============================================================
 // 🧯 JAVOBSIZ TUGMALAR (eng oxirida turishi shart — boshqa handlerlardan keyin)
@@ -8923,6 +9111,13 @@ const adminAwaiting = () => !!(adminPriceEdit || adminInput);
 // 🚀 ISHGA TUSHIRISH: avval jadvallar va katalog, keyin Mini App va bot
 // ==============================================================
 dbReady.finally(async () => {
+  // 🔑 Ijara e'lonlari ro'yxati (kanal tugmalari to'g'ri chiqishi uchun — qayta ishga tushganda ham)
+  db.execute("SELECT id FROM ads WHERE deal_type = 'rent' AND status IN ('active', 'queued', 'pending')").then(([rows]) => rows.forEach((r) => adDealCache.set(Number(r.id), "rent"))).catch(() => {});
+  referral.ensure(); // 🎁 referrals jadvali
+  rentSvc.ensureCal(); // 📅 ijara kalendari
+  services.ensure(); // 🛠 xizmatlar katalogi
+  quickSell.ensure().then(() => quickSell.startTimer()); // ⚡ tez sotish
+  rentSvc.start(); // 🔑 ijara: kunlik ro'yxat, eslatma, «band» muddati tugashi
   kanal.start(); // 📢 yangi kanal imkoniyatlari taymeri (har daqiqa)
   importer.start(); // 📥 import: ustunlar va muddati tugaganlarni o'chirish
   // 💱 So'mda narx: ustunlar va Markaziy bank kursi (har 6 soatda yangilanadi)
@@ -8930,7 +9125,14 @@ dbReady.finally(async () => {
     // 🚚 / 🚜 Toifalar
     "ALTER TABLE ads ADD COLUMN category VARCHAR(10) NOT NULL DEFAULT 'car'", "ALTER TABLE ads ADD COLUMN capacity VARCHAR(10) NULL", "ALTER TABLE ads ADD COLUMN hours INT NULL",
     "ALTER TABLE ad_edits ADD COLUMN category VARCHAR(10) NOT NULL DEFAULT 'car'", "ALTER TABLE ad_edits ADD COLUMN capacity VARCHAR(10) NULL", "ALTER TABLE ad_edits ADD COLUMN hours INT NULL",
-    "ALTER TABLE ads ADD INDEX idx_ads_cat (category, status)"]) await db.execute(q).catch(() => {});
+    "ALTER TABLE ads ADD INDEX idx_ads_cat (category, status)",
+    // 🔑 Ijara
+    "ALTER TABLE ads ADD COLUMN deal_type VARCHAR(8) NOT NULL DEFAULT 'sale'", "ALTER TABLE ads ADD COLUMN rent_json TEXT NULL", "ALTER TABLE ads ADD COLUMN rent_status VARCHAR(8) NULL",
+    "ALTER TABLE ads ADD COLUMN rent_from DATE NULL", "ALTER TABLE ads ADD COLUMN rent_remind_at DATETIME NULL", "ALTER TABLE ads ADD INDEX idx_ads_deal (deal_type, status)",
+    "ALTER TABLE ads ADD COLUMN phone2 VARCHAR(20) NULL", "ALTER TABLE ad_edits ADD COLUMN phone2 VARCHAR(20) NULL", // ☎️ 2-raqam
+    "ALTER TABLE ad_edits ADD COLUMN deal_type VARCHAR(8) NOT NULL DEFAULT 'sale'", "ALTER TABLE ad_edits ADD COLUMN rent_json TEXT NULL",
+    `CREATE TABLE IF NOT EXISTS rent_requests (id INT AUTO_INCREMENT PRIMARY KEY, ad_id BIGINT, user_id BIGINT, owner_id BIGINT, start_date DATE NULL, days INT,
+      note VARCHAR(300) NULL, status VARCHAR(12) DEFAULT 'pending', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX (ad_id), INDEX (user_id))`]) await db.execute(q).catch(() => {});
   CUR.refresh().then((ok) => ok && console.log(`💱 Kurs: 1$ = ${CUR.rate()} so'm`));
   setInterval(() => CUR.refresh(), 6 * 3600 * 1000).unref();
   // 📱 MINI APP serveri (Railway PORT ni o'zi beradi). Xato bo'lsa ham bot ishlayveradi.
@@ -8942,6 +9144,8 @@ dbReady.finally(async () => {
       VIP_PRICE, VIP_CARD, VIP_CARD_NAME, payCard, payCardName, salonDailyLimit, promoEnabled,
       // Bot ham, Mini App ham aynan shu funksiyalarni chaqiradi:
       checkCanPostAd, submitNewAdToAdmin, sanitizeText, normalizePhone, parseAdPrice, currency: CUR, catsOn: () => catsOn(),
+      referral, quickSell, services, RENT, rentSvc,
+      flags: () => ({ creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), cabinet: isAutoOn("dealer_cabinet") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"),
       requestSoldToAdmin, changeAdPrice, submitAdEditToAdmin, submitVipRequest, useFreeUp,
       estimateCarPrice, market, submitDealerApplication, getSalonAdStatus, submitSalonAd, getReferralInfo,
       logUserAction, getAdVotes,
@@ -8959,7 +9163,7 @@ dbReady.finally(async () => {
         setOn: (k, on) => setAutoOn(k, on), setSetting: (k, v) => setBotSetting(k, v),
         styles: () => POST_STYLES, postStyle: () => postStyle(),
         recentActions: () => recentActions,
-        adMode: () => adMode(), adModes: AD_MODES, hasWebApp: !!WEBAPP_URL, importer, CUR,
+        adMode: () => adMode(), adModes: AD_MODES, hasWebApp: !!WEBAPP_URL, importer, referral, CUR,
         isKanal: (k) => kanal.FEATURES.some((f) => f.key === k),
         previewChart: async (key) => {
           if (!CHART_POSTS[key]) return { ok: false, error: "Bu post uchun namuna yo'q" };

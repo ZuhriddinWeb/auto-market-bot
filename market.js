@@ -64,7 +64,7 @@ function createMarket({ db, catalog }) {
     if (c && Date.now() - c.t < CACHE_MS) return c;
     const f = catalog.modelFilter(modelId, modelName);
     const [raw] = await db.execute(
-      `SELECT id, year, price, transmission, phone, status FROM ads WHERE ${f.sql} AND (status = 'active' OR (status = 'sold' AND created_at >= NOW() - INTERVAL 120 DAY))`,
+      `SELECT id, year, price, transmission, phone, status FROM ads WHERE ${f.sql} AND COALESCE(deal_type, 'sale') = 'sale' AND (status = 'active' OR (status = 'sold' AND created_at >= NOW() - INTERVAL 120 DAY))`,
       f.params
     );
     // Takrorlar (bir xil raqam + yil + narx) bitta hisoblanadi

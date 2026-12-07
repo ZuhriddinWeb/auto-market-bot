@@ -24,6 +24,7 @@ const FEATURES = [
   { key: "fan_choice", group: "yangi", btn: "Obunachilar tanlovi", title: "🏆 «Obunachilar tanlovi» — hafta davomida eng ko'p 🔥 olgan e'lonlar", when: "shanba 12:00", runnable: true },
   { key: "sold_prices", group: "yangi", btn: "Qanchaga sotildi", title: "🤝 «Haqiqatda qanchaga sotildi» — so'ralgan va sotilgan narx", when: "juma 16:00", runnable: true },
   { key: "tips", group: "yangi", btn: "Maslahatlar seriyasi", title: "💡 Foydali maslahat (24 ta tayyor post, navbat bilan, rasmli)", when: "chorshanba 11:00", runnable: true },
+  { key: "sold_remind", group: "yangi", btn: "Oylik «Sotildi deb belgilang»", title: "✅ Har oy 1-sanada: «Mashinangiz sotildimi? Profilingizdan «Sotildi» deb belgilang» posti", when: "har oyning 1-sanasi 12:00", runnable: true },
   { key: "toc", group: "yangi", btn: "Qadalgan mundarija", title: "📌 Qadalgan mundarija: modellar bo'yicha e'lonlar soni", when: "har kuni 06:00 yangilanadi", runnable: true },
   { key: "story", group: "yangi", btn: "Story rasmi (9:16)", title: "📲 Story uchun 9:16 rasm (Kunning TOP-3) — adminga yuboriladi, o'zingiz joylaysiz", when: "har kuni 08:30", runnable: true },
   { key: "smooth_post", group: "tizim", btn: "Postlarni tekis tarqatish", title: "⏱ Tasdiqlangan e'lonlar navbat bilan chiqadi (oraliq sozlanadi), 23:00–07:00 da tasdiqlanganlari — 07:00 dan", when: "e'lon tasdiqlanganda" },
@@ -44,6 +45,7 @@ const JOBS = [
   { key: "fan_choice", h: 12, m: 0, days: [6] },
   { key: "sold_prices", h: 16, m: 0, days: [5] },
   { key: "quiz", h: 18, m: 0 },
+  { key: "sold_remind", h: 12, m: 0, monthDay: 1 },
 ];
 
 // 💡 Maslahatlar seriyasi — navbat bilan chiqadi
@@ -88,7 +90,7 @@ function createKanal(d) {
   const adName = (ad) => `${esc(ad.carDetails)}${ad.year ? `, ${esc(ad.year)}` : ""}`;
   const sellKb = () => {
     const kb = new InlineKeyboard();
-    if (d.WEBAPP_URL) kb.url("📱 Ilovada ko'rish", d.miniAppLink("deal"));
+    if (d.WEBAPP_URL) kb.url("📲 Telegram'da ko'rish", d.miniAppLink("deal"));
     return kb.url("➕ Bepul e'lon berish", d.sellUrl ? d.sellUrl() : `https://t.me/${d.BOT_LINK_USERNAME}`);
   };
   async function firstPhotoBuffer(ad) {
@@ -112,7 +114,9 @@ function createKanal(d) {
   async function adWarnings(ad) {
     if (!isAutoOn("adm_warn") || !ad) return [];
     const out = [];
-    try {
+    if (ad.deal_type === "rent") { // 🔑 ijara — sotuv bozori bilan solishtirilmaydi
+      try { for (const t of (d.rentWarnings ? await d.rentWarnings(ad) : [])) out.push({ level: "bad", text: t }); } catch (e) {}
+    } else try {
       const c = await market.compareAd(ad);
       if (c && c.confident) {
         if (c.diff < -35) out.push({ level: "bad", text: `narx bozordan ${Math.abs(c.diff)}% past — tekshiring` });
@@ -238,7 +242,7 @@ function createKanal(d) {
   // ☀️ ERTALABKI DAYJEST
   // ===================================================================
   async function buildDigest() {
-    const [rows] = await db.execute("SELECT * FROM ads WHERE status = 'active' AND channelMsgId IS NOT NULL AND posted_at >= NOW() - INTERVAL 24 HOUR ORDER BY id DESC LIMIT 300");
+    const [rows] = await db.execute("SELECT * FROM ads WHERE status = 'active' AND COALESCE(deal_type, 'sale') = 'sale' AND channelMsgId IS NOT NULL AND posted_at >= NOW() - INTERVAL 24 HOUR ORDER BY id DESC LIMIT 300");
     const [[sold]] = await db.execute("SELECT COUNT(*) AS c FROM ads WHERE status = 'sold' AND sold_at >= NOW() - INTERVAL 24 HOUR");
     if (!rows.length) return null;
     const scored = [], bad = new Set();
@@ -281,7 +285,7 @@ function createKanal(d) {
   async function pickQuizAd() {
     const [rows] = await db.execute(
       `SELECT a.* FROM ads a LEFT JOIN channel_games g ON g.ad_id = a.id AND g.kind = 'quiz'
-       WHERE a.status = 'active' AND a.channelMsgId IS NOT NULL AND a.photoId IS NOT NULL AND g.id IS NULL
+       WHERE a.status = 'active' AND COALESCE(a.deal_type, 'sale') = 'sale' AND a.channelMsgId IS NOT NULL AND a.photoId IS NOT NULL AND g.id IS NULL
          AND a.posted_at >= NOW() - INTERVAL 14 DAY ORDER BY RAND() LIMIT 40`);
     for (const ad of rows) { const p = priceNum(ad.price); if (p >= 2000 && p <= 150000) return ad; }
     return null;
@@ -605,7 +609,31 @@ function createKanal(d) {
   // ===================================================================
   // ⏰ JADVAL
   // ===================================================================
-  const RUN = { digest: postDigest, quiz: postQuiz, fan_choice: postFanChoice, sold_prices: postSoldPrices, tips: postTip, toc: updateToc, story: () => sendStory() };
+  // ✅ Oylik eslatma: «Sotildi deb belgilang»
+  async function buildSoldRemind() {
+    const [[a]] = await db.execute("SELECT COUNT(*) c FROM ads WHERE status = 'sold' AND sold_at >= NOW() - INTERVAL 30 DAY").catch(() => [[{ c: 0 }]]);
+    const n = Number(a && a.c) || 0;
+    const text = `✅ <b>Mashinangiz sotildimi?</b>\n\n` +
+      `Agar e'loningizdagi mashina sotilgan bo'lsa, uni <b>«Sotildi»</b> deb belgilab qo'ying — bu 10 soniya vaqt oladi:\n\n` +
+      `1️⃣ Botda <b>«👤 Mening e'lonlarim»</b> yoki pastdagi <b>«📲 Telegram'da ochish»</b> tugmasini bosing\n` +
+      `2️⃣ Sotilgan e'lonni tanlang\n` +
+      `3️⃣ <b>«💰 Sotildi»</b> ni bosing va qanchaga sotilganini yozing (ixtiyoriy)\n\n` +
+      `<b>Nega bu muhim?</b>\n` +
+      `📵 Sizga endi keraksiz qo'ng'iroqlar kelmaydi\n` +
+      `📊 Bozor narxi aniqroq hisoblanadi — keyingi safar mashinangizni to'g'ri narxda sotasiz\n` +
+      `🤝 Xaridorlar faqat sotuvdagi mashinalarni ko'radi\n\n` +
+      (n ? `👏 O'tgan oyda <b>${n} ta</b> mashina kanalimiz orqali sotildi va belgilandi. Rahmat!\n\n` : "") +
+      `<i>Ijaraga berganlar: «🟢 Bo'sh / 🔴 Band» holatini ham shu yerdan o'zgartiring.</i>`;
+    const { InlineKeyboard: IK } = require("grammy");
+    const kb = new IK().url("✅ Mening e'lonlarim", d.miniAppLink ? d.miniAppLink("my") : `https://t.me/${(d.botUsername && d.botUsername()) || ""}`).row().url("➕ Yangi e'lon berish", d.sellUrl());
+    return { text, kb };
+  }
+  async function postSoldRemind(chatId = CHANNEL_ID) {
+    const p = await buildSoldRemind();
+    const m = await bot.api.sendMessage(chatId, p.text, { parse_mode: "HTML", reply_markup: p.kb, link_preview_options: { is_disabled: true } });
+    return { ok: true, msgId: m.message_id };
+  }
+  const RUN = { sold_remind: () => postSoldRemind(), digest: postDigest, quiz: postQuiz, fan_choice: postFanChoice, sold_prices: postSoldPrices, tips: postTip, toc: updateToc, story: () => sendStory() };
   async function runNow(key) {
     const f = RUN[key];
     if (!f) return { ok: false, error: "Bu imkoniyatni qo'lda ishga tushirib bo'lmaydi" };
@@ -618,6 +646,7 @@ function createKanal(d) {
     if (key === "toc") { const p = await buildToc(); await bot.api.sendMessage(chatId, p.text, { ...opt, reply_markup: p.kb }); return { ok: true }; }
     if (key === "tips") { const p = await buildTip(); await bot.api.sendPhoto(chatId, new InputFile(p.png, "maslahat.jpg"), { caption: p.caption, parse_mode: "HTML", reply_markup: p.kb }); return { ok: true }; }
     if (key === "story") return sendStory(chatId);
+    if (key === "sold_remind") return postSoldRemind(chatId);
     return { ok: false, error: "Bu post uchun namuna yo'q — «▶️ Hozir» bilan kanalga yuboring" };
   }
   bot.callbackQuery(/^kn_prev:(\w+)$/, async (ctx) => {
@@ -634,6 +663,7 @@ function createKanal(d) {
       for (const j of JOBS) {
         if (h !== j.h || mi < j.m || mi >= j.m + 30) continue;
         if (j.days && !j.days.includes(wd)) continue;
+        if (j.monthDay && t.getUTCDate() !== j.monthDay) continue;
         const k = `kanal:last:${j.key}`;
         if (getSetting(k) === day) continue;
         await setSetting(k, day);
@@ -658,7 +688,7 @@ function createKanal(d) {
     const list = [];
     for (const b of base) if ((!b.days || b.days.includes(wd)) && (!b.monthDay || b.monthDay === md)) list.push({ time: b.time, title: b.title, key: b.key, on: isAutoOn(b.key) });
     const F = Object.fromEntries(FEATURES.map((f) => [f.key, f]));
-    for (const j of JOBS) if (!j.days || j.days.includes(wd)) list.push({ time: `${String(j.h).padStart(2, "0")}:${String(j.m).padStart(2, "0")}`, title: F[j.key].btn.replace(/ · \d\d:\d\d$/, ""), key: j.key, on: isAutoOn(j.key), admin: j.key === "story" });
+    for (const j of JOBS) if ((!j.days || j.days.includes(wd)) && (!j.monthDay || j.monthDay === md)) list.push({ time: `${String(j.h).padStart(2, "0")}:${String(j.m).padStart(2, "0")}`, title: F[j.key].btn.replace(/ · \d\d:\d\d$/, ""), key: j.key, on: isAutoOn(j.key), admin: j.key === "story" });
     if (isAutoOn("quiz")) list.push({ time: "21:00", title: "«Narxini top» javobi", key: "quiz", on: true });
     return list.sort((a, b) => a.time.localeCompare(b.time));
   }

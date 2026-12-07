@@ -1080,3 +1080,159 @@ button.ap-kpi { cursor: pointer; }
 .input-suffix span.cur-tg { right: 6px; pointer-events: auto; color: inherit; font-weight: inherit; }
 .input-suffix span.cur-tg button { pointer-events: auto; }
 .cur-wrap .input { padding-right: 112px; }
+
+/* ===================== 🔑 IJARA ===================== */
+:root { --rent: #6d3fd6; --rent-soft: #efe8fd; --busy: #d92d3a; }
+[data-theme="dark"] { --rent: #a98af5; --rent-soft: #2a2140; }
+/* Sotuv | Ijara — bozor tepasidagi va formadagi tanlov */
+.deal-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin: 0 0 10px; background: var(--surface-2); border-radius: 12px; }
+.deal-seg .seg-b { border: 0; background: transparent; color: var(--ink-2); font: 600 14.5px/1 var(--font); padding: 11px 8px; border-radius: 9px; cursor: pointer; }
+.deal-seg .seg-b.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(15,26,43,.12); }
+.deal-seg .seg-b.on:last-child { color: var(--rent); }
+.form-seg { margin: 4px 0 14px; }
+/* Karta: IJARA belgisi va holat */
+.tag.tag-rent { background: var(--rent); color: #fff; }
+.tags .tag + .tag { margin-left: 4px; }
+.deal-tag.rent-st { box-shadow: none; }
+.deal-tag.rent-st.free { background: var(--deal); }
+.deal-tag.rent-st.busy { background: var(--busy); color: #fff; }
+/* E'lon sahifasi */
+.badge.rent { background: var(--rent-soft); color: var(--rent); }
+.badge.free { background: var(--deal-soft); color: var(--deal); }
+.badge.busy { background: #fde3e5; color: var(--busy); }
+.badge.trusted-rent { background: var(--deal-soft); color: var(--deal); }
+.rent-box { background: var(--surface); border-radius: var(--r-m); padding: 14px; margin: 12px 0; border: 1.5px solid var(--rent-soft); }
+.rp-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.rp-row .rp { flex: 1 1 30%; min-width: 96px; background: var(--rent-soft); border-radius: 10px; padding: 9px 10px; }
+.rp-row .rp b { display: block; font: 700 15px/1.2 var(--display); color: var(--rent); }
+.rp-row .rp small { color: var(--ink-2); font-size: 12px; }
+.rent-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0 0 10px; font-size: 14px; }
+.rent-facts dt { color: var(--ink-2); }
+.rent-facts dd { margin: 0; font-weight: 600; }
+.rent-cond { list-style: none; margin: 0 0 12px; padding: 10px 12px; background: var(--surface-2); border-radius: 10px; font-size: 13.5px; line-height: 1.55; }
+.rent-calc { border-top: 1px dashed var(--line); padding-top: 12px; }
+.rent-calc .m-title { font-weight: 700; margin-bottom: 8px; }
+.rc-row { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.rc-row .icon-btn { width: 40px; height: 40px; font-size: 22px; line-height: 1; }
+.rc-row .rc-d { min-width: 70px; text-align: center; font: 700 17px var(--display); }
+.rc-out { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
+.rc-out .rc-sum { font: 700 22px/1.2 var(--display); color: var(--rent); }
+.rc-out small { color: var(--ink-2); }
+.rent-box .m-foot { margin: 10px 0 0; color: var(--ink-2); font-size: 12.5px; }
+.btn.rent-req { background: var(--rent); }
+.rent-sum { color: var(--rent); font-weight: 600; }
+/* Forma */
+.rent-form .rent-cur { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.rent-form .rent-cur .cur-tg { position: static; }
+.rent-prs { display: grid; gap: 8px; }
+.rent-pr { display: grid; grid-template-columns: 88px 1fr; align-items: center; gap: 8px; }
+.rent-pr .k { font-weight: 600; font-size: 14px; }
+.rent-sub { margin: 14px 0 2px; font-weight: 700; color: var(--rent); font-size: 14px; }
+/* Mening e'lonim: bo'sh / band */
+.rent-status { background: var(--surface); border-radius: var(--r-m); padding: 12px; margin: 12px 0; }
+.rent-status .rs-now { font-weight: 700; margin-bottom: 8px; }
+.rent-status .rs-now.free { color: var(--deal); }
+.rent-status .rs-now.busy { color: var(--busy); }
+.rent-status .chips { margin-top: 4px; }
+.rent-pr .input-suffix .input { padding-right: 96px; }
+.rent-form .input-suffix .input { padding-right: 96px; }
+.actionbar .btn.rent-req { flex: 0 0 auto; width: auto; min-width: 0; padding: 0 14px; white-space: nowrap; font-weight: 700; }
+.actionbar-in:has(.rent-req) .call-t small { display: none; }
+
+/* ☎️ 2-raqam */
+.add-phone2 { background: none; border: 0; color: var(--accent); font: 600 14px var(--font); padding: 4px 0 10px; cursor: pointer; }
+
+/* 🎁 Do'st taklif qilish */
+.ref-hero { text-align: center; padding: 18px 8px 6px; }
+.ref-gift { font-size: 54px; line-height: 1; margin-bottom: 6px; filter: drop-shadow(0 6px 14px rgba(255,45,85,.25)); }
+.ref-hero .page { margin: 6px 0 4px; }
+.ref-prog { text-align: center; }
+.ref-dots { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 12px 0 14px; }
+.ref-dots .rd { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--surface-2); color: var(--ink-3); border: 2px dashed var(--line); }
+.ref-dots .rd.on { background: var(--deal); color: #fff; border: 2px solid var(--deal); }
+.ref-prog .stat-row { margin-top: 4px; }
+.btn.ref-claim { margin-top: 14px; width: 100%; background: linear-gradient(135deg, #ff9500, #ff2d55); }
+.ref-steps { margin: 0; padding: 4px 4px 4px 22px; line-height: 1.5; font-size: 14.5px; }
+.ref-steps li { margin-bottom: 10px; }
+.ref-rules { background: var(--surface); border-radius: var(--r-m); padding: 12px 14px; margin: 14px 0; font-size: 14px; }
+.ref-rules summary { font-weight: 700; cursor: pointer; }
+.ref-rules ul { margin: 10px 0 0; padding-left: 18px; line-height: 1.5; color: var(--ink-2); }
+.ap-step { align-items: center; }
+.ap-stepper { display: flex; align-items: center; gap: 8px; }
+.ap-stepper .ap-num { min-width: 64px; text-align: center; }
+
+/* 📅 Ijara kalendari */
+.rent-calbox { border-top: 1px dashed var(--line); padding-top: 12px; margin-top: 12px; }
+.rcal { display: grid; gap: 14px; margin: 8px 0; }
+.rcal-t { display: block; font-size: 14px; margin-bottom: 6px; }
+.rcal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.rcal-w { text-align: center; font-size: 11px; color: var(--ink-3); font-weight: 600; }
+.rcal-d { height: 36px; display: grid; place-items: center; border-radius: 9px; font: 600 13.5px var(--font); border: 0; background: transparent; color: var(--ink); }
+.rcal-d.free { background: var(--deal-soft); color: var(--deal); }
+.rcal-d.busy { background: var(--busy, #d92d3a); color: #fff; }
+.rcal-d.past { color: var(--ink-3); opacity: .5; }
+.rcal-d.today { box-shadow: inset 0 0 0 2px var(--ink); }
+button.rcal-d { cursor: pointer; }
+.rcal-leg { display: flex; gap: 14px; font-size: 12.5px; color: var(--ink-2); }
+.rcal-leg i.lg { display: inline-block; width: 12px; height: 12px; border-radius: 4px; margin-right: 6px; vertical-align: -1px; }
+.rcal-leg i.lg.free { background: var(--deal-soft); border: 1px solid var(--deal); }
+.rcal-leg i.lg.busy { background: var(--busy, #d92d3a); }
+/* 💳 Kredit kalkulyatori (e'londa) */
+.cr-box { background: var(--surface); border-radius: var(--r-m); margin: 12px 0; padding: 0 14px; }
+.cr-box summary { padding: 14px 0; font-weight: 700; cursor: pointer; list-style: none; display: flex; justify-content: space-between; }
+.cr-box summary::after { content: "▾"; color: var(--ink-3); }
+.cr-box[open] summary::after { content: "▴"; }
+.cr-in { padding-bottom: 14px; display: grid; gap: 6px; }
+.cr-in .label { margin-top: 6px; }
+.cr-rate .input-suffix { max-width: 140px; display: block; }
+.cr-out { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; padding: 12px; background: var(--surface-2); border-radius: 10px; }
+.cr-out .cr-m { font: 700 22px/1.2 var(--display); color: var(--accent); }
+.cr-out small { color: var(--ink-2); }
+/* ⚡ Tez sotish */
+.qs-card { display: flex; gap: 12px; background: var(--surface); border-radius: var(--r-m); padding: 14px; }
+.qs-ic { width: 44px; height: 44px; flex: 0 0 44px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; background: linear-gradient(135deg, #ffcc00, #ff9500); }
+.qs-card b { display: block; margin-bottom: 4px; }
+.qs-card p { margin: 0 0 10px; color: var(--ink-2); font-size: 13.5px; line-height: 1.45; }
+.qs-card .qs-done { color: var(--deal); font-weight: 600; }
+.qs-go { width: 100%; }
+.qs-offer { display: flex; align-items: center; gap: 10px; background: var(--surface); border-radius: var(--r-m); padding: 12px 14px; margin-top: 8px; border: 1.5px solid transparent; }
+.qs-offer.best { border-color: var(--deal); }
+.qs-offer.won { border-color: var(--deal); background: var(--deal-soft); }
+.qs-offer .qo-main { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.qs-offer .qo-p { font: 700 17px var(--display); }
+.qs-offer .qo-d, .qs-offer .qo-n { font-size: 12.5px; color: var(--ink-2); }
+.qs-offer .qo-acc { flex: 0 0 auto; width: auto; padding: 0 16px; min-height: 40px; }
+.qs-offer .qo-won { color: var(--deal); font-weight: 700; font-size: 13px; }
+.qs-ad { margin: 8px 0; }
+
+/* 🛠 Avto xizmatlar */
+.svc-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.svc-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; background: var(--surface); border: 0; border-radius: var(--r-m); padding: 12px; cursor: pointer; color: var(--ink); font: inherit; }
+.svc-tile .svc-e { font-size: 24px; margin-bottom: 4px; }
+.svc-tile b { font-size: 14px; line-height: 1.25; }
+.svc-tile small { color: var(--ink-3); font-size: 12px; }
+.svc-tile.add { border: 1.5px dashed var(--line); background: transparent; }
+.svc-card { background: var(--surface); border-radius: var(--r-m); padding: 14px; margin: 10px 0; border: 1.5px solid transparent; }
+.svc-card.partner { border-color: #ffcc00; }
+.svc-h { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.svc-pt { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 99px; background: var(--surface-2); white-space: nowrap; }
+.svc-card.partner .svc-pt { background: #fff4c2; color: #7a5b00; }
+.svc-m { color: var(--ink-2); font-size: 13.5px; margin-top: 4px; }
+.svc-n { margin: 6px 0 0; font-size: 13.5px; }
+.svc-a { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.svc-a .btn { flex: 1; min-height: 42px; }
+/* 🔍 Tekshirilgan */
+.tag.tag-insp { background: #0a7cff; color: #fff; }
+.badge.insp { background: #e5f0ff; color: #0a5bd6; }
+/* 🏢 Kabinet */
+.cab-bar { position: sticky; top: 0; z-index: 3; background: var(--bg); padding: 8px 0; }
+.cab-bar b { display: block; font-size: 13px; color: var(--ink-2); margin-bottom: 6px; }
+.cab-list { display: grid; gap: 8px; }
+.cab-row { display: flex; align-items: center; gap: 10px; background: var(--surface); border-radius: var(--r-m); padding: 10px; cursor: pointer; }
+.cab-row input { width: 20px; height: 20px; flex: 0 0 20px; accent-color: var(--accent); }
+.cab-row img, .cab-row .noimg { width: 56px; height: 44px; border-radius: 8px; object-fit: cover; flex: 0 0 56px; background: var(--surface-2); }
+.cab-b { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cab-b b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cab-b .p { font-weight: 700; font-size: 13.5px; }
+.cab-s { font-size: 12px; color: var(--ink-3); }
+.ref-prog .stat-row { grid-template-columns: repeat(3, 1fr); }
