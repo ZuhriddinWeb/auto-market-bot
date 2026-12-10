@@ -842,6 +842,8 @@ const recentDrop = (ad) => !!(ad && ad.old_price && ad.price_dropped_at && Date.
 // =====================================================================
 // 🎨 Post ikki qismdan iborat va har biri ALOHIDA tanlanadi: tepadagi RASM (post:img) va pastdagi MATN (post:cap)
 //   Eski yagona sozlama (post:style 0–4) saqlanadi: yangi sozlamalar hali tanlanmagan bo'lsa, undan olinadi
+// ⚠️ Barcha e'lon matnlarining pastidagi bir xil ogohlantirish
+const SAFE_WARN = "⚠️ <b>Mashinani ko'rmasdan oldindan pul o'tkazmang, savdoga admin javobgar emas!!!</b>";
 const POST_STYLES = { "0": "Hozirgidek", "1": "E'lon kartochkasi", "2": "Yangi matn", "3": "Jadval (ramkali)", "4": "Jadval (yengil)" };
 const IMG_STYLES = { "0": "Kollaj (hozirgidek)", "k": "E'lon kartochkasi", "p": "Premium", "m": "Bozor shkalasi", "b": "Brend ramka" };
 const CAP_STYLES = { "0": "Hozirgidek", "1": "Qisqa", "2": "Bo'limli", "3": "Jadval (ramkali)", "4": "Jadval (yengil)", "A": "Ixcham", "B": "Bozor tahlili bilan", "C": "Sotuvchi e'loni uslubi" };
@@ -942,7 +944,7 @@ async function buildChannelCaptionNew(ad, style) {
     // <pre> ostida Telegram «Копировать код» tugmasini chiqaradi — shuning uchun har qator alohida <code>, hammasi blok ichida
     c += `<blockquote>${table.split("\n").map((l) => `<code>${escapeHtml(l)}</code>`).join("\n")}</blockquote>`;
     if (extra.length) c += `<blockquote expandable>${extra.join("\n")}</blockquote>`;
-    c += `📞 <code>${phone}</code>\n${tags ? tags + "\n" : ""}${idLine}\n\n⚠️ <i>Mashina savdosiga admin javobgar emas. Mashinani ko'rmasdan oldindan pul o'tkazmang!</i>\n👉 <a href="${invite}">Kanalga obuna bo'lish</a>`;
+    c += `📞 <code>${phone}</code>\n${tags ? tags + "\n" : ""}${idLine}\n\n${SAFE_WARN}\n👉 <a href="${invite}">Kanalga obuna bo'lish</a>`;
   } else if (style === "1") {
     c = head + catHead + (drop
       ? `<b>${car}, ${escapeHtml(ad.year)}</b>\n💰 <s>${OLD}</s> <b>${P}</b> 📉 −${spNum((parseInt(ad.old_price) || 0) - (parseInt(ad.price) || 0))}$\n`
@@ -950,7 +952,7 @@ async function buildChannelCaptionNew(ad, style) {
     if (mk) c += mk.kind === "cheap" ? `🔥 Bozor narxidan <b>${Math.abs(mk.diff)}% arzon</b> <i>(${mk.count} ta o'xshash e'lon)</i>\n` : mk.kind === "market" ? `👍 Bozor narxida <i>(${mk.count} ta o'xshash e'lon)</i>\n` : "";
     c += `\n${cat === "special" ? "⏱" : "🛣"} ${km}${cap ? ` · 🏋️ ${cap}` : ""} · ⚙️ ${tr} · ⛽ ${fuel}\n🎨 ${escapeHtml(ad.color || "—")} · 💎 ${escapeHtml(ad.paint || "—")}\n`;
     if (extra.length) c += `<blockquote expandable>${extra.join("\n")}</blockquote>`;
-    c += `📞 <code>${phone}</code>\n${tags ? tags + "\n" : ""}${idLine}\n\n⚠️ <i>Mashina savdosiga admin javobgar emas. Mashinani ko'rmasdan oldindan pul o'tkazmang!</i>\n👉 <a href="${invite}">Kanalga obuna bo'lish</a>`;
+    c += `📞 <code>${phone}</code>\n${tags ? tags + "\n" : ""}${idLine}\n\n${SAFE_WARN}\n👉 <a href="${invite}">Kanalga obuna bo'lish</a>`;
   } else if (style === "A") {
     // ⚡ Ixcham: nomi, narx va baho; ma'lumotlar 2 qatorda; ogohlantirish yig'iladigan blokda
     const verdict = mk ? (mk.kind === "cheap" ? `🔥 <i>bozordan ${Math.abs(mk.diff)}% arzon</i>` : mk.kind === "market" ? "👍 <i>bozor narxida</i>" : "") : "";
@@ -961,7 +963,7 @@ async function buildChannelCaptionNew(ad, style) {
     c += `\n${l1}\n${l2}\n`;
     if (extra.length) c += `<blockquote expandable>${extra.join("\n")}</blockquote>`;
     c += `\n📞 <code>${phone}</code>\n${tags}${ad.id ? `${tags ? " · " : ""}🆔 ${ad.id}` : ""}\n`;
-    c += `<blockquote expandable>⚠️ Mashinani ko'rmasdan oldindan pul o'tkazmang. Savdoga admin javobgar emas.\n👉 <a href="${invite}">Kanalga obuna bo'lish</a></blockquote>`;
+    c += `\n${SAFE_WARN}\n👉 <a href="${invite}">Kanalga obuna bo'lish</a>`;
   } else if (style === "B") {
     // 📊 Bozor tahlili bilan: narx oralig'i va baho alohida blokda
     const alt = ad.price_uzs ? "" : (CUR.rate() > 0 ? ` <i>(≈ ${CUR.fmtUzs(CUR.toUzs(parseInt(ad.price, 10) || 0), true)})</i>` : "");
@@ -977,7 +979,7 @@ async function buildChannelCaptionNew(ad, style) {
     if (hol) c += `<b>Holati:</b> ${hol}\n`;
     if (ad.region) c += `<b>Joyi:</b> ${escapeHtml(ad.region)}\n`;
     if (extra.length) c += `<blockquote expandable>${extra.join("\n")}</blockquote>`;
-    c += `\n📞 <code>${phone}</code>\n${tags ? tags + "\n" : ""}${ad.id ? `🆔 ${ad.id} · ` : ""}⚠️ <i>Ko'rmasdan pul o'tkazmang!</i> 👉 <a href="${invite}">Obuna</a>`;
+    c += `\n📞 <code>${phone}</code>\n${tags ? tags + "\n" : ""}${ad.id ? `🆔 ID: ${ad.id}` : ""}\n\n${SAFE_WARN}\n👉 <a href="${invite}">Kanalga obuna bo'lish</a>`;
   } else if (style === "C") {
     // 📝 Sotuvchi e'loni uslubi: ✅ ro'yxat va sotuvchi izohi
     c = head + catHead + `🔵 <b>SOTILADI — ${car}</b>\n\n`;
@@ -991,14 +993,14 @@ async function buildChannelCaptionNew(ad, style) {
     c += drop ? `💵 <b>Narxi:</b> <s>${OLD}</s> <b>${P}</b> 📉\n` : `💵 <b>Narxi: ${P}</b>${verdict}\n`;
     const note = [ad.inspected ? `🔍 Tekshirilgan: ${escapeHtml(ad.inspected)}` : "", isFilled(ad.history) ? `💬 <i>${escapeHtml(ad.history)}</i>` : "", ad.dealer_offer ? `🎁 ${escapeHtml(ad.dealer_offer)}` : ""].filter(Boolean);
     if (note.length) c += `<blockquote>${note.join("\n")}</blockquote>`;
-    c += `\n☎️ <code>${phone}</code>\n🔖 ${tags}${ad.id ? ` · ID ${ad.id}` : ""}\n\n⚠️ <i>Oldindan pul o'tkazmang.</i> 👉 <a href="${invite}">Kanalga obuna</a>`;
+    c += `\n☎️ <code>${phone}</code>\n🔖 ${tags}${ad.id ? ` · ID ${ad.id}` : ""}\n\n${SAFE_WARN}\n👉 <a href="${invite}">Kanalga obuna bo'lish</a>`;
   } else {
     const line = "━━━━━━━━━━━━━━";
     c = head + catHead + `${CATS[cat].emoji} <b>${car.toUpperCase()} · ${escapeHtml(ad.year)}</b>\n`;
     c += drop ? `💰 <s>${OLD}</s> <b>${P}</b> 📉\n` : `💰 <b>${P}</b>${mk && mk.kind === "cheap" ? `   🔥 <i>bozordan ${Math.abs(mk.diff)}% arzon</i>` : mk && mk.kind === "market" ? "   👍 <i>bozor narxida</i>" : ""}\n`;
     c += `${line}\n${cat === "special" ? "⏱" : "🛣"} ${kmLabel}: <b>${km}</b>\n${cap ? `🏋️ Yuk ko'tarish: <b>${cap}</b>\n` : ""}⚙️ Karobka: <b>${tr}</b>\n⛽ Yoqilg'i: <b>${fuel}</b>\n🎨 Rangi: <b>${escapeHtml(ad.color || "—")}</b> · 💎 Kraska: <b>${escapeHtml(ad.paint || "—")}</b>\n`;
     if (extra.length) c += extra.join("\n") + "\n";
-    c += `${line}\n📞 <code>${phone}</code>\n${tags ? "📍 " + tags + "\n" : ""}${idLine}\n⚠️ <i>Mashina savdosiga admin javobgar emas. Oldindan to'lov qilmang!</i>\n👉 <a href="${invite}">Kanalga obuna bo'lish</a>`;
+    c += `${line}\n📞 <code>${phone}</code>\n${tags ? "📍 " + tags + "\n" : ""}${idLine}\n\n${SAFE_WARN}\n👉 <a href="${invite}">Kanalga obuna bo'lish</a>`;
   }
   // Telegram: rasm izohi ≤ 1024 belgi — sig'masa, qo'shimcha ma'lumotni qisqartiramiz
   if (captionVisibleLength(c) > 1000 && extra.length) {
@@ -1031,7 +1033,7 @@ async function buildChannelCaption(ad) {
     ? `💰 Narxi: <s>${ad.price_uzs ? CUR.fmtUzs(CUR.toUzs(ad.old_price), true) : formatNum(ad.old_price) + " $"}</s> <b>${priceTxt(ad)} 📉</b>\n`
     : `💰 Narxi: ${priceTxt(ad)}${await getPriceBadge(ad.carDetails, ad.price, ad.year, ad)}\n`;
   c += `☎️ +${ad.phone}${ad.phone2 ? ", +" + ad.phone2 : ""}\n🚩 #${String(ad.region || "").replace(/\s+/g, "_")}\n\n` +
-    `⚠️ Mashina savdosiga admin javobgar emas, oldindan to'lov qilmang. Ogohlik davr talabi ❗\n\n👉 ${inviteLink()}`;
+    `${SAFE_WARN}\n\n👉 ${inviteLink()}`;
   return addPriceVoteLine(c);
 }
 // E'lon kanalda qayta joylansa (UP, ko'tarish) — VIP bo'lsa yangi postni yana tepaga qadaymiz
@@ -2508,7 +2510,7 @@ async function changeAdPrice({ adId, userId, newPrice }) {
     (adCat(ad) === "special" ? `⏱ Ishlagan: ${mileageTxt(ad)}\n` : `👣 Probeg: ${kmText(ad.probeg)}\n`) + (capacityTxt(ad) ? `🏋️ Yuk ko'tarish: ${capacityTxt(ad)}\n` : "") +
     `💎 Kraskasi: ${ad.paint}\n🎨 Rangi: ${ad.color}\n✅ Karobka: ${ad.transmission}\n` +
     `⛽ Yoqilg'i: ${ad.fuel}\n💰 Narxi: <s>${priceTxt(ad, "short")}</s> <b>${priceTxt({ price: newPrice, price_uzs: newUzs }, "short")} 📉</b>\n☎️ +${ad.phone}\n🚩 #${String(ad.region).replace(/\s+/g, "_")}\n\n` +
-    `⚠️ Mashina savdosiga admin javobgar emas, oldindan to'lov qilmang. Ogohlik davr talabi ❗\n\n👉 ${inviteLink()}`);
+    `${SAFE_WARN}\n\n👉 ${inviteLink()}`);
   const channelMarkup = AD_CHANNEL_MARKUP(ad.id, ad.channelMsgId);
   // Kanal posti: kartochkada narx rasmning o'zida; «Narxi tushdi» belgisi yoqilgan bo'lsa — rasm ham yangilanadi
   const droppedNow = (parseInt(newPrice) || 0) < (parseInt(ad.price) || 0);
@@ -7838,7 +7840,7 @@ bot.callbackQuery(/^approve_edit:(\d+)/, async (ctx) => {
     newCaption += `💳 Nasiya (bo'lib to'lash): ${editData.nasiya}\n`;
   }
   newCaption += `💰 Narxi: ${priceTxt(editData)}\n☎️ +${editData.phone}\n🚩 #${editData.region.replace(/\s+/g, "_")}\n\n` +
-    `⚠️ Mashina savdosiga admin javobgar emas, oldindan to'lov qilmang. Ogohlik davr talabi ❗\n\n👉 ${inviteLink()}`;
+    `${SAFE_WARN}\n\n👉 ${inviteLink()}`;
   newCaption = addPriceVoteLine(newCaption); // 👇 Narxga baho bering: 🔥 · 👍 · 🤔
   if (postStyle() !== "0") newCaption = await buildChannelCaption(merged);
 
