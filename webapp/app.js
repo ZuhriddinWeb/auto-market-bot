@@ -3680,12 +3680,15 @@
         }));
       }
       return apCard("E'lon posti ko'rinishi", "edit", null, [
+        L.running ? h("div", { class: "notice" }, [h("span", { text: "⏳" }), h("div", null, [h("b", { text: "Faol e'lonlar hozir yangi ko'rinishga o'tkazilmoqda" }), h("span", { class: "s", text: "Jarayon botda ko'rinadi. To'xtatish — pastdagi «⏹» tugmasi." })])]) : null,
         h("p", { class: "help", text: "Post ikki qismdan iborat — har birini alohida tanlang. Yangi e'lonlar shu ko'rinishda chiqadi; kanaldagi faol e'lonlarni ham o'tkazish uchun — «Faol e'lonlarga qo'llash»." }),
         h("p", { class: "look-h", text: "🖼 Tepadagi rasm" }), picker("img", L.imgStyles, L.img, IMG_DESC),
         h("p", { class: "look-h", text: "📝 Pastdagi matn" }), picker("cap", L.capStyles, L.cap, CAP_DESC),
         h("div", { class: "ap-btns" }, [
           h("button", { type: "button", class: "btn secondary", text: "👁 Namuna", onclick: function () { go("/admin/bot?d=ps_prev&t=" + encodeURIComponent("Post ko'rinishi")); } }),
-          h("button", { type: "button", class: "btn secondary", text: "🔄 Faol e'lonlarga qo'llash", onclick: function () { confirmBox("Kanaldagi barcha faol e'lonlar «" + L.name + "» ko'rinishiga o'tkazilsinmi? Bu bir necha daqiqa davom etadi, to'xtatish mumkin.", function () { go("/admin/bot?d=ps_bulk&t=" + encodeURIComponent("Post ko'rinishi")); }); } }),
+          L.running
+            ? h("button", { type: "button", class: "btn danger", text: "⏹ O'tkazishni to'xtatish", onclick: function () { confirmBox("E'lonlarni yangi ko'rinishga o'tkazish to'xtatilsinmi? Qolganlarini keyinroq «Faol e'lonlarga qo'llash» bilan davom ettirasiz.", function () { go("/admin/bot?d=ps_stop&t=" + encodeURIComponent("Post ko'rinishi")); }); } })
+            : h("button", { type: "button", class: "btn secondary", text: "🔄 Faol e'lonlarga qo'llash", onclick: function () { confirmBox("Kanaldagi barcha faol e'lonlar «" + L.name + "» ko'rinishiga o'tkazilsinmi? Bu bir necha daqiqa davom etadi, to'xtatish mumkin.", function () { go("/admin/bot?d=ps_bulk&t=" + encodeURIComponent("Post ko'rinishi")); }); } }),
         ]),
       ], "w2");
     }

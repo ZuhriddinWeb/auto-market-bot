@@ -9265,7 +9265,7 @@ dbReady.finally(async () => {
         items: () => AUTO_POSTS.map((p) => ({ key: p.key, group: p.group, btn: p.btn, title: p.title, when: p.when, on: isAutoOn(p.key), run: !!p.run, preview: !!(p.preview || p.kprev) })),
         setOn: (k, on) => setAutoOn(k, on), setSetting: (k, v) => setBotSetting(k, v),
         styles: () => POST_STYLES, postStyle: () => postStyle(),
-        postLook: () => ({ img: imgStyle(), cap: capStyle(), imgStyles: IMG_STYLES, capStyles: CAP_STYLES, name: styleName() }),
+        postLook: () => ({ img: imgStyle(), cap: capStyle(), imgStyles: IMG_STYLES, capStyles: CAP_STYLES, name: styleName(), running: !!postRestyleJob }),
         setPostLook: async (kind, k) => { const M = kind === "img" ? IMG_STYLES : CAP_STYLES; if (!M[k]) return false; await setBotSetting(kind === "img" ? "post:img" : "post:cap", k); return true; },
         recentActions: () => recentActions,
         adMode: () => adMode(), adModes: AD_MODES, hasWebApp: !!WEBAPP_URL, importer, referral, CUR,
