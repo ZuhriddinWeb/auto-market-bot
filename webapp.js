@@ -159,6 +159,7 @@ function startWebApp(deps) {
   } = deps;
   // 🔑 Ijara (rent.js)
   const RENT = deps.RENT || null, rentSvc = deps.rentSvc || null;
+  const NAS = deps.NAS || null, nasOn = () => !!(deps.nasOn && deps.nasOn()); // 💳 nasiya
   const rentOn = () => !!(deps.rentOn && deps.rentOn());
 
   const PORT = Number(process.env.PORT) || 3000;
@@ -226,7 +227,7 @@ function startWebApp(deps) {
     if (!market) return out;
     await Promise.all(items.map(async (ad) => {
       try {
-        if (ad.deal_type === "rent") return; // 🔑 ijara sotuv bozori bilan solishtirilmaydi
+        if (ad.deal_type === "rent" || Number(ad.price_is_cash) === 0) return; // 🔑 ijara / 💳 faqat nasiya narxi — solishtirilmaydi
         const c = await market.compareAd(ad);
         if (!c || !c.confident) return;
         if (c.kind === "cheap") out.set(ad.id, { type: "cheap", pct: Math.abs(c.diff), text: `Bozordan ${Math.abs(c.diff)}% arzon`, trusted: dealStatus(ad, c) === "trusted" });
@@ -276,6 +277,7 @@ function startWebApp(deps) {
       category: ad.category || "car", capacity: ad.capacity || null, hours: ad.hours != null ? Number(ad.hours) : null, // 🚚 / 🚜
       deal: ad.deal_type === "rent" ? "rent" : "sale", rent: ad.deal_type === "rent" && RENT ? RENT.view(ad) : null, // 🔑 ijara
       inspected: ad.inspected || null, // 🔍 tekshirilgan mashina
+      nas: ad.nasiya_json && NAS ? NAS.view(ad) : null, // 💳 nasiya shartlari
       ...promoFlags(ad),
     };
   }
@@ -332,6 +334,7 @@ function startWebApp(deps) {
     const trans = q.get("trans"); if (trans && opts.transmissions.includes(trans)) { where.push("transmission = ?"); params.push(trans); logParts.push(trans); }
     const fuel = q.get("fuel"); if (fuel && opts.fuels.includes(fuel)) { where.push("fuel = ?"); params.push(fuel); logParts.push(fuel); }
     if (q.get("nasiya") === "1") { where.push("nasiya IS NOT NULL AND nasiya <> 'Yo''q'"); logParts.push("nasiyaga"); }
+    const dmx = int(q.get("downMax")); if (dmx > 0 && dmx <= 100) { where.push("nasiya_json IS NOT NULL AND COALESCE(nas_down, 0) <= ?"); params.push(dmx); logParts.push(`boshlang'ich ${dmx}% gacha`); }
     if (q.get("urgent") === "1") { where.push("urgent_until > NOW()"); logParts.push("shoshilinch"); }
     // ⚡ Tez filtrlar (bosh sahifadagi tugmalar)
     if (q.get("drop") === "1") { where.push("old_price IS NOT NULL AND price_dropped_at > NOW() - INTERVAL 14 DAY AND CAST(old_price AS UNSIGNED) > CAST(price AS UNSIGNED)"); logParts.push("narxi tushgan"); }
@@ -362,7 +365,7 @@ function startWebApp(deps) {
     const page = Math.max(1, int(q.get("page"), 1));
     const whereSql = where.join(" AND ");
 
-    const COLS = "id, carDetails, brand_id, model_id, price, year, probeg, region, transmission, fuel, photoId, nasiya, status, sold_price, created_at, channelMsgId, vip_until, premium_until, urgent_until, top_until, posted_at, old_price, price_dropped_at, price_uzs, category, capacity, hours, deal_type, rent_json, rent_status, rent_from, inspected";
+    const COLS = "id, carDetails, brand_id, model_id, price, year, probeg, region, transmission, fuel, photoId, nasiya, status, sold_price, created_at, channelMsgId, vip_until, premium_until, urgent_until, top_until, posted_at, old_price, price_dropped_at, price_uzs, category, capacity, hours, deal_type, rent_json, rent_status, rent_from, inspected, nasiya_json, price_is_cash, nas_down";
     let cnt, rows, badges;
     if (dealOnly) {
       // «🔥 Arzon»: bozor narxidan kamida 5% arzon (ishonchli hisob) — eng katta chegirmadan boshlab
@@ -848,6 +851,12 @@ function startWebApp(deps) {
       if (r.error) return err(r.error);
       ad.deal_type = "rent"; ad.rent_json = r.rent;
       const pf = RENT.priceFields(r.rent); ad.price = pf.price; ad.price_uzs = pf.price_uzs;
+    } else if (body.deal === "nasiya" && nasOn() && NAS) {
+      // 💳 Nasiya: naqd/umumiy narx, boshlang'ich — ixtiyoriy (narxlardan kamida bittasi)
+      const r = NAS.normalize(body.nas || {});
+      if (r.error) return err(r.error);
+      ad.deal_type = "sale"; ad.nasiya_json = r.nas;
+      const pf = NAS.priceFields(r.nas); ad.price = pf.price; ad.price_uzs = pf.price_uzs; ad.price_is_cash = pf.price_is_cash;
     } else {
     // 💱 Narx: dollarda yoki so'mda (body.currency: "USD" | "UZS")
     const price = parseAdPrice(body.price, body.currency === "UZS" ? "UZS" : "USD");
@@ -872,7 +881,7 @@ function startWebApp(deps) {
 
     ad.history = sanitizeText(body.history, 400) || "Ko'rsatilmagan";
     ad.barter = ad.deal_type === "rent" ? "Yo'q" : sanitizeText(body.barter, 150) || "Yo'q";
-    ad.nasiya = ad.deal_type !== "rent" && body.nasiya ? (sanitizeText(body.nasiyaTerms, 200) || "Bor (shartlari kelishiladi)") : "Yo'q";
+    ad.nasiya = ad.nasiya_json && NAS ? NAS.summary(ad.nasiya_json) : ad.deal_type !== "rent" && body.nasiya ? (sanitizeText(body.nasiyaTerms, 200) || "Bor (shartlari kelishiladi)") : "Yo'q";
     ad.dealer_offer = isDealer ? (sanitizeText(body.offer, 300) || null) : null;
 
     // Rasm va video: yangi yuklangan (token) yoki tahrirda eski ("old:<raqam>" / "old")
@@ -996,7 +1005,8 @@ function startWebApp(deps) {
         paint: opts.paints.includes(ad.paint) ? ad.paint : "",
         color: opts.colors.includes(ad.color) ? ad.color : (ad.color ? "__other" : ""), colorCustom: opts.colors.includes(ad.color) ? "" : (ad.color || ""),
         trans: ad.transmission, fuel: ad.fuel, price: ad.price_uzs ? String(ad.price_uzs) : digits(ad.price), currency: ad.price_uzs ? "UZS" : "USD", category: ad.category || "car",
-        deal: ad.deal_type === "rent" ? "rent" : "sale", rent: ad.deal_type === "rent" && RENT ? RENT.parse(ad) : null, capacity: ad.capacity || "", hours: ad.hours != null ? String(ad.hours) : "", phone: String(ad.phone || "").replace(/^998/, ""), phone2: String(ad.phone2 || "").replace(/^998/, ""),
+        deal: ad.deal_type === "rent" ? "rent" : ad.nasiya_json ? "nasiya" : "sale", rent: ad.deal_type === "rent" && RENT ? RENT.parse(ad) : null,
+        nas: ad.nasiya_json && NAS ? NAS.parse(ad) : null, capacity: ad.capacity || "", hours: ad.hours != null ? String(ad.hours) : "", phone: String(ad.phone || "").replace(/^998/, ""), phone2: String(ad.phone2 || "").replace(/^998/, ""),
         region: ad.region, history: ad.history && ad.history !== "Ko'rsatilmagan" ? ad.history : "",
         barter: ad.barter && ad.barter !== "Yo'q" ? ad.barter : "",
         nasiya: !!(ad.nasiya && ad.nasiya !== "Yo'q"), nasiyaTerms: ad.nasiya && !["Yo'q", "Bor (shartlari kelishiladi)"].includes(ad.nasiya) ? ad.nasiya : "",

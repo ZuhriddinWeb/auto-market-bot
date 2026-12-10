@@ -64,7 +64,7 @@ function createMarket({ db, catalog }) {
     if (c && Date.now() - c.t < CACHE_MS) return c;
     const f = catalog.modelFilter(modelId, modelName);
     const [raw] = await db.execute(
-      `SELECT id, year, price, transmission, phone, status FROM ads WHERE ${f.sql} AND COALESCE(deal_type, 'sale') = 'sale' AND (status = 'active' OR (status = 'sold' AND created_at >= NOW() - INTERVAL 120 DAY))`,
+      `SELECT id, year, price, transmission, phone, status FROM ads WHERE ${f.sql} AND COALESCE(deal_type, 'sale') = 'sale' AND COALESCE(price_is_cash, 1) = 1 AND (status = 'active' OR (status = 'sold' AND created_at >= NOW() - INTERVAL 120 DAY))`,
       f.params
     );
     // Takrorlar (bir xil raqam + yil + narx) bitta hisoblanadi
@@ -133,6 +133,7 @@ function createMarket({ db, catalog }) {
 
   // E'lon uchun: farq foizi va belgi turi. kind: "cheap" | "market" | "high" | null
   async function compareAd(ad) {
+    if (ad && Number(ad.price_is_cash) === 0) return null; // 💳 nasiya: faqat umumiy (ustamali) narx bor — solishtirilmaydi
     const price = priceNum(ad.price);
     if (!price) return null;
     let modelId = ad.model_id, model = ad.model;

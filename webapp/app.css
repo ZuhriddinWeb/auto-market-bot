@@ -1245,3 +1245,31 @@ button.rcal-d { cursor: pointer; }
 .look-opt small { font-size: 12px; color: var(--ink-3); line-height: 1.3; }
 .look-opt.on { border-color: var(--accent); background: var(--accent-soft, rgba(22,103,217,.08)); }
 .look-opt.on b::before { content: "✓ "; color: var(--accent); }
+
+/* 💳 Nasiya */
+:root { --nas: #c2410c; --nas-soft: #fff7ed; --nas-line: #fed7aa; }
+[data-theme="dark"] { --nas: #fb923c; --nas-soft: #2b1d12; --nas-line: #7c3a12; }
+.deal-seg.seg3 { grid-template-columns: 1fr 1fr 1fr; }
+.deal-seg .seg-b.on.nas { color: var(--nas); }
+.sign-title.nas { color: var(--nas); }
+.tag.tag-nas { background: #ea580c; color: #fff; }
+.card .price small.fx.nas-sub { color: var(--nas); font-weight: 600; }
+.nas-note { display: flex; flex-direction: column; gap: 3px; background: var(--nas-soft); border: 1px solid var(--nas-line); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; font-size: 13.5px; line-height: 1.4; }
+.nas-note b { color: var(--nas); }
+.nas-note span { color: var(--ink-2); }
+.nas-m { max-width: 140px; margin-top: 8px; }
+.nas-calc { background: var(--nas-soft); border: 1.5px solid var(--nas-line); border-radius: 14px; padding: 12px 14px; margin: 4px 0 12px; }
+.nas-calc .big, .nas-out .big { display: block; font: 700 22px/1.2 var(--display); color: var(--nas); }
+.nas-calc small, .nas-out small { display: block; color: var(--ink-2); font-size: 13px; margin-top: 2px; }
+.rent-sub.nas { color: var(--nas); }
+.nas-box2 { background: var(--surface); border-radius: var(--r-m); padding: 14px; margin: 12px 0; border: 1.5px solid var(--nas-line); }
+.nas-box2 .m-title { font-weight: 700; margin: 4px 0 8px; }
+.nas-cmp { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.nas-cmp div { background: var(--surface-2); border-radius: 12px; padding: 10px 12px; }
+.nas-cmp div.hl { background: var(--nas-soft); box-shadow: inset 0 0 0 1.5px var(--nas-line); }
+.nas-cmp small { display: block; color: var(--ink-3); font-size: 12px; }
+.nas-cmp b { font: 700 17px var(--display); }
+.nas-out { background: var(--nas-soft); border-radius: 12px; padding: 10px 12px; margin-top: 8px; }
+.nas-sched { width: 100%; border-collapse: collapse; font-size: 13.5px; margin-top: 8px; }
+.nas-sched td { padding: 7px 2px; border-bottom: 1px solid var(--line); }
+.nas-sched td:last-child { text-align: right; font-weight: 600; }

@@ -460,7 +460,7 @@
     else if (it.isVip) t = h("span", { class: "tag tag-vip", text: "★ VIP" });
     else if (it.isUrgent) t = h("span", { class: "tag tag-urgent", text: "🚨 Shoshilinch" });
     else if (it.isNew) t = h("span", { class: "tag tag-new", text: "🆕 Yangi" });
-    var r = it.deal === "rent" ? h("span", { class: "tag tag-rent", text: "🔑 IJARA" }) : it.inspected ? h("span", { class: "tag tag-insp", text: "🔍 Tekshirilgan" }) : null;
+    var r = it.deal === "rent" ? h("span", { class: "tag tag-rent", text: "🔑 IJARA" }) : it.nas ? h("span", { class: "tag tag-nas", text: "💳 NASIYA" }) : it.inspected ? h("span", { class: "tag tag-insp", text: "🔍 Tekshirilgan" }) : null;
     return t || r ? h("div", { class: "tags" }, [r, t]) : null;
   }
   function dealTag(it) {
@@ -515,8 +515,9 @@
       ph,
       h("div", { class: "info" }, [
         h("div", { class: "price" }, [it.status === "sold" && it.soldPrice ? fmtPrice(it.soldPrice) : adPrice(it),
-          it.priceUzs && it.status !== "sold" && !it.rent ? h("small", { class: "fx", text: "≈ " + fmtPrice(it.price) }) : null,
+          it.priceUzs && it.status !== "sold" && !it.rent && !it.nas ? h("small", { class: "fx", text: "≈ " + fmtPrice(it.price) }) : null,
           it.rent && it.rent.driver === "yes" ? h("small", { class: "fx", text: "haydovchi bilan" }) : null,
+          it.nas && it.nas.short ? h("small", { class: "fx nas-sub", text: it.nas.short }) : null,
           it.savedFrom && it.savedDrop > 0 ? h("s", { class: "was", text: fmtNum(it.savedFrom) }) : it.priceDrop ? h("s", { class: "was", text: fmtNum(it.priceDrop.old) }) : null]),
         h("div", { class: "title", text: it.title }),
         h("div", { class: "meta", text: cardMeta(it) }),
@@ -547,7 +548,7 @@
   };
   function marketParams(page) {
     var f = market.f, p = new URLSearchParams();
-    ["q", "brandId", "modelId", "minPrice", "maxPrice", "yearFrom", "yearTo", "region", "trans", "fuel", "sort", "transg", "since", "cat"].forEach(function (k) { if (f[k]) p.set(k, f[k]); });
+    ["q", "brandId", "modelId", "minPrice", "maxPrice", "yearFrom", "yearTo", "region", "trans", "fuel", "sort", "transg", "since", "cat", "downMax"].forEach(function (k) { if (f[k]) p.set(k, f[k]); });
     if (f.nasiya) p.set("nasiya", "1");
     if (f.urgent) p.set("urgent", "1");
     if (f.deal) p.set("deal", "1");
@@ -565,7 +566,7 @@
   // Biror shart tanlanganmi (bosh sahifa bezaklari yashiriladi, obuna taklifi chiqadi)
   function hasCriteria() {
     var f = market.f;
-    return !!(f.q || f.brandId || f.modelId || f.deal || f.drop || f.today || f.transg || f.since || f.period || f.driver || f.rfree || activeFilterCount());
+    return !!(f.q || f.brandId || f.modelId || f.deal || f.drop || f.today || f.transg || f.since || f.period || f.driver || f.rfree || f.downMax || activeFilterCount());
   }
   // Tanlangan shartlar matni (obuna oynasi uchun)
   function criteriaText() {
@@ -699,7 +700,7 @@
             if (on) return; haptic("select");
             market.f.dealType = k;
             // sotuvga oid tez filtrlar ijarada ishlamaydi (va aksincha)
-            market.f.deal = false; market.f.drop = false; market.f.maxPrice = ""; market.f.minPrice = ""; market.f.nasiya = false;
+            market.f.deal = false; market.f.drop = false; market.f.maxPrice = ""; market.f.minPrice = ""; market.f.nasiya = false; market.f.downMax = "";
             market.f.period = ""; market.f.driver = ""; market.f.rfree = false; if (market.f.sort === "price_asc" || market.f.sort === "price_desc") market.f.sort = "new";
             refreshAll();
           } }, [t]);
@@ -773,9 +774,10 @@
         { k: "driver", v: "no", t: "🚗 Haydovchisiz" }, { k: "driver", v: "yes", t: "🧑‍✈️ Haydovchi bilan" },
         { k: "rfree", t: "🟢 Hozir bo'sh" }, { k: "transg", v: "A", t: "⚙️ Avtomat" },
       ] : [
-        { k: "deal", t: "🔥 Arzon" }, { k: "drop", t: "📉 Narxi tushgan" }, { k: "today", t: "🆕 Bugungi" },
+        { k: "deal", t: "🔥 Arzon" }, { k: "drop", t: "📉 Narxi tushgan" },
+      ].concat(flag("nasiya") ? [{ k: "nasiya", t: "💳 Nasiyaga" }, { k: "downMax", v: "30", t: "30% gacha boshlang'ich" }] : []).concat([{ k: "today", t: "🆕 Bugungi" },
         { k: "transg", v: "A", t: "⚙️ Avtomat" }, { k: "maxPrice", v: "10000", t: "💰 10 000 $ gacha" },
-      ];
+      ]);
       var qrow = h("div", { class: "chips scroll quick", role: "group", "aria-label": "Tez filtrlar" });
       if (market.f.since) qrow.appendChild(h("button", { type: "button", class: "chip", "aria-pressed": "true", onclick: function () { market.f.since = ""; market.nsHidden = true; refreshAll(); } }, ["🆕 Oxirgi kirishdan beri ✕"]));
       QUICK.forEach(function (q) {
@@ -1016,6 +1018,37 @@
       ]),
     ]);
   }
+  // 💳 Nasiya bloki: naqd va nasiya narxi, kalkulyator, to'lov jadvali, shartlar
+  function nasMoney(n, cur, short) { return cur === "USD" ? fmtNum(n) + " $" : fmtUzs(n, short); }
+  function nasBlock(ad) {
+    var n = ad.nas, r = n.raw || {}, cur = n.cur, base = n.total || n.cash, down = n.down || 0;
+    var cmp = h("div", { class: "nas-cmp" }, [
+      n.cash ? h("div", null, [h("small", { text: "Naqd" }), h("b", { text: nasMoney(n.cash, cur, true) })]) : null,
+      n.total ? h("div", { class: "hl" }, [h("small", { text: "Nasiyada" }), h("b", { text: nasMoney(n.total, cur, true) })]) : null,
+    ]);
+    var out = h("div", { class: "nas-out", "aria-live": "polite" }), tbl = h("table", { class: "nas-sched" });
+    var opts = [3, 6, 12, 18, 24, 36, 48, 60].filter(function (m) { return !n.months || m <= n.months; });
+    if (n.months && opts.indexOf(n.months) < 0) opts.push(n.months);
+    var st = { m: n.months || 12 };
+    var chips = h("div", { class: "chips" });
+    function draw() {
+      chips.innerHTML = "";
+      opts.forEach(function (m) { chips.appendChild(h("button", { type: "button", class: "chip", "aria-pressed": st.m === m ? "true" : "false", text: m + " oy", onclick: function () { st.m = m; haptic("select"); draw(); } })); });
+      var monthly = st.m === n.months && n.monthly ? n.monthly : Math.round((base - down) / st.m / (cur === "UZS" ? 1000 : 1)) * (cur === "UZS" ? 1000 : 1);
+      out.innerHTML = ""; tbl.innerHTML = "";
+      out.appendChild(h("span", { class: "big", text: "≈ " + nasMoney(monthly, cur, false) + " / oy" }));
+      out.appendChild(h("small", { text: (down ? "Boshlang'ich: " + nasMoney(down, cur, false) + (n.downPct ? " (" + n.downPct + "%)" : "") : "Boshlang'ichsiz") + " · " + st.m + " oy" }));
+      [[down ? "Hozir (boshlang'ich)" : "Boshlang'ich", down ? nasMoney(down, cur, false) : "yo'q"], ["1–" + st.m + " oylar, har oy", nasMoney(monthly, cur, false)], ["Jami", nasMoney(st.m === n.months && n.total && !(n.raw && n.raw.auto === false) ? n.total : down + monthly * st.m, cur, false)]].forEach(function (rw) { tbl.appendChild(h("tr", null, [h("td", { text: rw[0] }), h("td", { text: rw[1] })])); });
+    }
+    draw();
+    return h("section", { class: "nas-box2" }, [
+      cmp,
+      h("div", { class: "m-title", text: "💳 Nasiya kalkulyatori" }),
+      chips, out, tbl,
+      n.conditions && n.conditions.length ? h("ul", { class: "rent-cond" }, n.conditions.map(function (c) { return h("li", { text: c }); })) : null,
+      h("p", { class: "help", text: (n.total ? "" : "Sotuvchi faqat naqd narxni yozgan — oylik to'lov taxminiy. ") + "Aniq shartlarni sotuvchi bilan kelishing va notarius orqali rasmiylashtiring." }),
+    ]);
+  }
   // 🔑 Ijara bloki: narxlar, holat, shartlar, kalkulyator, bozor narxi
   function rentBlock(ad) {
     var r = ad.rent, raw = r.raw || {};
@@ -1148,6 +1181,7 @@
 
       if (ad.market && ad.status === "active" && !ad.rent) app.appendChild(priceMeter(Number(digits(ad.price)), ad.market));
       if (ad.rent) app.appendChild(rentBlock(ad));
+      else if (ad.nas) app.appendChild(nasBlock(ad));
       else if (ad.status === "active" && flag("credit") && !ad.isOwner) app.appendChild(creditBlock(ad));
 
       // Asosiy ko'rsatkichlar
@@ -1188,7 +1222,7 @@
       }
       app.appendChild(h("p", { class: "sec-title", text: "Batafsil" }));
       app.appendChild(h("div", { class: "group" }, [h("div", { class: "field" }, [specs])]));
-      [["Nasiya (bo'lib to'lash)", ad.nasiya], ["Maxsus taklif", ad.dealerOffer], ["Barter", ad.barter], ["Mashina tarixi", ad.history]].forEach(function (b) {
+      [["Nasiya (bo'lib to'lash)", ad.nas ? null : ad.nasiya], ["Maxsus taklif", ad.dealerOffer], ["Barter", ad.barter], ["Mashina tarixi", ad.history]].forEach(function (b) {
         if (!b[1]) return;
         app.appendChild(h("p", { class: "sec-title", text: b[0] }));
         app.appendChild(h("div", { class: "group" }, [h("div", { class: "field text-block", text: b[1] })]));
@@ -1395,7 +1429,9 @@
       price: "", currency: "USD", category: "car", capacity: "", hours: "", phone: "", region: "", history: "", barter: "", nasiya: false, nasiyaTerms: "", offer: "", urgent: false,
       deal: "sale", rent: null, // 🔑 ijara
       phone2: "", // ☎️ 2-raqam
+      nas: null, // 💳 nasiya
     };
+    function nasDefaults() { return { cur: catalog.fx && catalog.fx.on ? "UZS" : "USD", cash: "", total: "", down: "", months: 0, monthly: "", req: { passport: false, guarantor: false, job: false }, contract: "", docs: "", late: "", note: "" }; }
     function rentDefaults() { return { cur: catalog.fx && catalog.fx.on ? "UZS" : "USD", prices: {}, driver: "", deposit: "", minDays: 0, area: "", req: { license: false, exp: "", age: 0, passport: false }, fuel: "", km: "", kmExtra: "", insurance: false, delivery: "no", loader: false, operator: false }; }
     var photos = []; // { key, file, blob, url, token, ref, status, progress }
     var video = null;
@@ -1404,6 +1440,7 @@
 
     if (isEdit) {
       ["brandId", "modelId", "modelText", "customModel", "fullName", "year", "probeg", "salon", "probegSpecial", "paint", "color", "colorCustom", "trans", "fuel", "price", "currency", "category", "capacity", "hours", "phone", "phone2", "region", "history", "barter", "nasiya", "nasiyaTerms", "offer"].forEach(function (k) { if (editAd[k] !== undefined && editAd[k] !== null) S[k] = editAd[k]; });
+      if (editAd.deal === "nasiya" && editAd.nas) { S.deal = "nasiya"; var en = editAd.nas; S.nas = Object.assign(nasDefaults(), { cur: en.cur, cash: en.cash ? fmtNum(en.cash) : "", total: en.total ? fmtNum(en.total) : "", down: en.down ? fmtNum(en.down) : "", months: en.months || 0, monthly: en.auto === false && en.monthly ? fmtNum(en.monthly) : "", req: Object.assign(nasDefaults().req, en.req || {}), contract: en.contract || "", docs: en.docs || "", late: en.late || "", note: en.note || "" }); }
       if (editAd.deal === "rent" && editAd.rent) { S.deal = "rent"; S.rent = Object.assign(rentDefaults(), editAd.rent); S.rent.req = Object.assign(rentDefaults().req, editAd.rent.req || {}); }
       photos = editAd.photos.map(function (p) { return { key: ++keySeq, ref: p.ref, url: p.url, status: "done", progress: 1 }; });
       if (editAd.hasVideo) video = { key: ++keySeq, old: true, status: "done" };
@@ -1415,7 +1452,11 @@
       if (!S.phone && me.lastPhone) S.phone = String(me.lastPhone).replace(/^998/, "");
       if (query.get("deal") === "rent") S.deal = "rent";
     }
-    if (!rentOn()) S.deal = "sale";
+    if (!editAd && query && query.get && query.get("deal") === "nasiya") S.deal = "nasiya";
+    if (S.deal === "rent" && !rentOn()) S.deal = "sale";
+    if (S.deal === "nasiya" && !flag("nasiya")) S.deal = "sale";
+    if (!S.nas || typeof S.nas !== "object") S.nas = nasDefaults();
+    var isNasForm = function () { return S.deal === "nasiya"; };
     if (!S.rent || typeof S.rent !== "object") S.rent = rentDefaults();
     var isRentForm = function () { return S.deal === "rent"; };
 
@@ -1475,7 +1516,7 @@
       var done = {
         1: !e.brand && !e.model && !e.year,
         2: !e.paint && !e.color && !e.trans && !e.fuel,
-        3: !e.price && !e.rent && !e.phone && !e.region,
+        3: !e.price && !e.nas && !e.rent && !e.phone && !e.region,
         4: !e.photos && !e.video && photos.length > 0 && !uploading(),
       };
       if (refs.progBar) {
@@ -1508,7 +1549,8 @@
       refs.signCar.classList.toggle("empty-v", !name);
       var p = S.currency === "UZS" ? (digits(S.price) ? fmtUzs(formUzs(), true) : "") : (fmtNum(S.price) ? fmtNum(S.price) + " $" : "");
       if (isRentForm()) { var k0 = Object.keys(RENT_PER).find(function (k) { return digits(S.rent.prices[k]); }); p = k0 ? rentMoney(rentNum(S.rent.prices[k0]), S.rent.cur, true) + " / " + RENT_PER[k0][0] : ""; }
-      if (refs.signTitle) refs.signTitle.textContent = isRentForm() ? "IJARAGA" : "SOTILADI";
+      if (isNasForm()) { var nb = nasNum(S.nas.total) || nasNum(S.nas.cash), np = nb && nasNum(S.nas.down) ? Math.round(nasNum(S.nas.down) / nb * 100) : 0; p = nb ? nasMoney(nb, S.nas.cur, true) + (np ? " · " + np + "% dan" : "") : ""; }
+      if (refs.signTitle) { refs.signTitle.textContent = isRentForm() ? "IJARAGA" : isNasForm() ? "NASIYAGA" : "SOTILADI"; refs.signTitle.classList.toggle("nas", isNasForm()); }
       refs.signPrice.textContent = p || "Narxi ...";
       refs.signPrice.classList.toggle("empty-v", !p);
       var ph = fmtPhone(S.phone);
@@ -1647,13 +1689,14 @@
       })) : null;
 
     // 🔑 Sotaman | Ijaraga beraman
-    if (rentOn()) {
-      var dealSeg = h("div", { class: "deal-seg form-seg", role: "tablist", "aria-label": "E'lon turi" });
+    if (rentOn() || flag("nasiya")) {
+      var segOpts = [["sale", "🏷 Sotaman"]].concat(flag("nasiya") ? [["nasiya", "💳 Nasiyaga"]] : []).concat(rentOn() ? [["rent", flag("nasiya") ? "🔑 Ijaraga" : "🔑 Ijaraga beraman"]] : []);
+      var dealSeg = h("div", { class: "deal-seg form-seg" + (segOpts.length === 3 ? " seg3" : ""), role: "tablist", "aria-label": "E'lon turi" });
       var paintSeg = function () {
         dealSeg.innerHTML = "";
-        [["sale", "🏷 Sotaman"], ["rent", "🔑 Ijaraga beraman"]].forEach(function (d) {
+        segOpts.forEach(function (d) {
           var on = S.deal === d[0];
-          dealSeg.appendChild(h("button", { type: "button", class: "seg-b" + (on ? " on" : ""), role: "tab", "aria-selected": on ? "true" : "false", onclick: function () {
+          dealSeg.appendChild(h("button", { type: "button", class: "seg-b" + (on ? " on" : "") + (d[0] === "nasiya" ? " nas" : ""), role: "tab", "aria-selected": on ? "true" : "false", onclick: function () {
             if (on) return; haptic("select"); S.deal = d[0]; paintSeg(); syncDeal(); touched();
           } }, [d[1]]));
         });
@@ -1705,8 +1748,9 @@
       (refs.hint = h("div", { class: "price-hint", hidden: true, "aria-live": "polite" })),
     ]);
     refs.rentBox = h("div", { class: "rent-form" });
+    refs.nasBox = h("div", { class: "nas-form" });
     app.appendChild(h("div", { class: "group" }, [
-      refs.saleBox, refs.rentBox,
+      refs.saleBox, refs.nasBox, refs.rentBox,
       field(refs, "phone", "Telefon", inp("phone", { type: "tel", inputmode: "tel", placeholder: "90 123 45 67", maxlength: "28", autocomplete: "tel" }), "Xaridorlar shu raqamga qo'ng'iroq qiladi."),
       (function () { // ☎️ 2-raqam (ixtiyoriy)
         var f2 = field(refs, "phone2", "2-raqam (ixtiyoriy)", inp("phone2", { type: "tel", inputmode: "tel", placeholder: "Masalan: 93 765 43 21", maxlength: "28" }), "Oila a'zosi yoki ishxona raqami — xaridor ikkalasini ham ko'radi.");
@@ -1746,7 +1790,7 @@
     app.appendChild(secTitle(5, "Qo'shimcha", "ixtiyoriy"));
     app.appendChild(h("div", { class: "group" }, extras));
     renderNasiya();
-    renderRent(); syncDeal();
+    renderRent(); renderNas(); syncDeal();
 
     // --- 💳 To'lov (admin «E'lonlarni pullikka o'tkazish» ni yoqqan bo'lsa) ---
     var paid = !isEdit && !!me.paidAds;
@@ -1863,6 +1907,70 @@
     }
     renderPhotos(); renderVideo();
 
+    // ---- 💳 Nasiya shartlari (naqd narx, umumiy narx, boshlang'ich — ixtiyoriy) ----
+    function nasNum(v) { var n = Number(digits(v)) || 0; if (S.nas && S.nas.cur === "UZS" && n > 0 && n < 10000) n *= 1e6; return n; }
+    function renderNas() {
+      var box = refs.nasBox; if (!box) return; box.innerHTML = "";
+      var N = S.nas, cur = N.cur, sfx = cur === "UZS" ? "so'm" : "$";
+      var curBox = h("span", { class: "cur-tg", role: "group", "aria-label": "Valyuta" });
+      if (catalog.fx && catalog.fx.on) [["UZS", "so'm"], ["USD", "$"]].forEach(function (c) {
+        curBox.appendChild(h("button", { type: "button", class: cur === c[0] ? "on" : "", "aria-pressed": cur === c[0] ? "true" : "false", text: c[1], onclick: function () { if (N.cur === c[0]) return; N.cur = c[0]; N.cash = N.total = N.down = N.monthly = ""; haptic("select"); renderNas(); updateSign(); touched(); } }));
+      });
+      var calc = h("div", { class: "nas-calc", "aria-live": "polite" }), dHint = h("p", { class: "help" }), uHint = h("p", { class: "help" });
+      function refresh() {
+        var c = nasNum(N.cash), t = nasNum(N.total), d = nasNum(N.down), base = t || c, m = Number(N.months) || 0;
+        uHint.textContent = c && t ? (t >= c ? "Ustama: +" + nasMoney(t - c, cur, false) + " (" + Math.round((t - c) / c * 1000) / 10 + "%)" : "⚠️ Nasiyadagi narx naqd narxdan kam bo'lmasin") : "Ixtiyoriy — bo'lib to'lansa jami qancha.";
+        dHint.textContent = d && base ? (d < base ? "= " + Math.round(d / base * 100) + "% · " + nasMoney(base, cur, true) + " dan" : "⚠️ Umumiy narxdan kam bo'lsin") : "Ixtiyoriy — summani yozing yoki pastdan foizni tanlang.";
+        calc.innerHTML = "";
+        if (base && m) {
+          var mon = nasNum(N.monthly) || Math.round((base - d) / m / (cur === "UZS" ? 1000 : 1)) * (cur === "UZS" ? 1000 : 1);
+          calc.appendChild(h("span", { class: "big", text: "≈ " + nasMoney(mon, cur, false) + " / oy" }));
+          calc.appendChild(h("small", { text: m + " oy davomida · " + (nasNum(N.monthly) ? "siz yozgan" : "avtomatik hisoblandi") }));
+        } else calc.appendChild(h("small", { text: base ? "Muddatni tanlang — oylik to'lov o'zi hisoblanadi." : "Narx va muddatni yozsangiz, oylik to'lov o'zi hisoblanadi." }));
+        updateSign(); touched();
+      }
+      function moneyInput(key, ph, label) {
+        var el = h("input", { class: "input", inputmode: "numeric", placeholder: ph, maxlength: "15", "aria-label": label, autocomplete: "off" });
+        el.value = N[key] || "";
+        el.addEventListener("input", function () { N[key] = el.value; setError(refs, "nas", ""); refresh(); });
+        return el;
+      }
+      box.appendChild(h("div", { class: "nas-note" }, [h("b", { text: "ℹ️ Narxlar va boshlang'ich to'lov majburiy emas" }), h("span", { text: "Naqd narx yoki nasiyadagi narxdan kamida bittasini yozing — qolganini xaridor bilan kelishasiz. Bozor narxi naqd narx bilan solishtiriladi." })]));
+      box.appendChild(h("div", { class: "rent-cur" }, [h("span", { class: "help", text: "Valyuta" }), curBox]));
+      box.appendChild(field(refs, "nas", "Naqd narxi (ixtiyoriy)", h("div", { class: "input-suffix" }, [moneyInput("cash", cur === "UZS" ? "Masalan: 118 000 000" : "Masalan: 9000", "Naqd narxi"), h("span", { text: sfx })]), "Bir yo'la to'lansa — shu narx."));
+      box.appendChild(h("div", { class: "field" }, [h("span", { class: "label", text: "Nasiyadagi umumiy narxi (ixtiyoriy)" }), h("div", { class: "input-suffix" }, [moneyInput("total", cur === "UZS" ? "Masalan: 127 000 000" : "Masalan: 9800", "Nasiyadagi umumiy narxi"), h("span", { text: sfx })]), uHint]));
+      var downInp = moneyInput("down", cur === "UZS" ? "Masalan: 38 000 000" : "Masalan: 3000", "Boshlang'ich to'lov");
+      var pct = h("div", { class: "chips" }, [0, 10, 20, 30, 50].map(function (p) {
+        return h("button", { type: "button", class: "chip", text: p ? p + "%" : "Boshlang'ichsiz", onclick: function () {
+          var base = nasNum(N.total) || nasNum(N.cash);
+          if (p && !base) { toast("Avval narxni yozing — foiz shundan hisoblanadi"); return; }
+          var v = p ? Math.round(base * p / 100 / (cur === "UZS" ? 100000 : 10)) * (cur === "UZS" ? 100000 : 10) : 0;
+          N.down = v ? fmtNum(v) : ""; downInp.value = N.down; haptic("select"); refresh();
+        } });
+      }));
+      box.appendChild(h("div", { class: "field" }, [h("span", { class: "label", text: "Boshlang'ich to'lov (ixtiyoriy)" }), h("div", { class: "input-suffix" }, [downInp, h("span", { text: sfx })]), pct, dHint]));
+      var mIn = h("input", { class: "input", inputmode: "numeric", placeholder: "1–60", maxlength: "2", "aria-label": "Muddat, oy" });
+      mIn.value = N.months || "";
+      mIn.addEventListener("input", function () { var v = Math.min(60, parseInt(digits(mIn.value), 10) || 0); N.months = v; if (String(v) !== mIn.value && mIn.value) mIn.value = v || ""; paintM(); refresh(); });
+      var mChips = h("div", { class: "chips" });
+      function paintM() { mChips.innerHTML = ""; [3, 6, 12, 18, 24, 36, 48, 60].forEach(function (m) { mChips.appendChild(h("button", { type: "button", class: "chip", "aria-pressed": Number(N.months) === m ? "true" : "false", text: m + " oy", onclick: function () { N.months = Number(N.months) === m ? 0 : m; mIn.value = N.months || ""; haptic("select"); paintM(); refresh(); } })); }); }
+      paintM();
+      box.appendChild(h("div", { class: "field" }, [h("span", { class: "label", text: "Muddat (60 oygacha)" }), mChips, h("div", { class: "input-suffix nas-m" }, [mIn, h("span", { text: "oy" })])]));
+      box.appendChild(calc);
+      box.appendChild(h("div", { class: "field" }, [h("span", { class: "label", text: "Oylik to'lov (ixtiyoriy)" }), h("div", { class: "input-suffix" }, [moneyInput("monthly", "Bo'sh — o'zi hisoblanadi", "Oylik to'lov"), h("span", { text: sfx + " / oy" })])]));
+      var ro = function (key, items) { return chipGroup(null, function () { return items; }, function (it) { return N[key] === it.id; }, function (it) { N[key] = N[key] === it.id ? "" : it.id; touched(); renderNas(); }); };
+      box.appendChild(h("p", { class: "rent-sub nas", text: "🪪 Xaridorga talablar" }));
+      box.appendChild(h("div", { class: "field" }, [switchRow(N.req, "passport", "Pasport kerak", null, touched)]));
+      box.appendChild(h("div", { class: "field" }, [switchRow(N.req, "guarantor", "Kafil (poruchitel) kerak", "Kamida 1 kishi", touched)]));
+      box.appendChild(h("div", { class: "field" }, [switchRow(N.req, "job", "Rasmiy ish joyi / daromad", "Ish joyidan spravka", touched)]));
+      box.appendChild(h("p", { class: "rent-sub nas", text: "📄 Rasmiylashtirish" }));
+      box.appendChild(field(refs, "n_ct", "Shartnoma", ro("contract", [{ id: "notary", name: "Notarius orqali" }, { id: "receipt", name: "Oddiy tilxat" }, { id: "bank", name: "Bank / lizing" }])));
+      box.appendChild(field(refs, "n_dc", "Mashina hujjati", ro("docs", [{ id: "proxy", name: "Ishonchnoma beriladi" }, { id: "after", name: "To'liq to'langach o'tadi" }])));
+      box.appendChild(field(refs, "n_lt", "Kechiksa", ro("late", [{ id: "none", name: "Jarima yo'q" }, { id: "deal", name: "Kelishiladi" }])));
+      box.appendChild(field(refs, "n_nt", "Qo'shimcha (ixtiyoriy)", textInput(N, "note", { maxlength: "150", placeholder: "Masalan: faqat viloyat ichida" })));
+      refresh();
+    }
+
     // ---- 🔑 Ijara shartlari ----
     function rentNum(v) { var n = Number(digits(v)) || 0; if (S.rent.cur === "UZS" && n > 0 && n < 1000) n *= 1000; return n; }
     function rentPayload() {
@@ -1874,8 +1982,9 @@
     }
     function syncDeal() {
       var rent = isRentForm();
-      refs.saleBox.hidden = rent; refs.rentBox.hidden = !rent;
-      if (refs.barterF) refs.barterF.hidden = rent; if (refs.nasiyaF) refs.nasiyaF.hidden = rent;
+      refs.saleBox.hidden = rent || isNasForm(); refs.rentBox.hidden = !rent; refs.nasBox.hidden = !isNasForm();
+      if (refs.barterF) refs.barterF.hidden = rent;
+      if (refs.nasiyaF) refs.nasiyaF.hidden = rent || flag("nasiya"); // yangi «Nasiyaga» bo'limi bor bo'lsa — eski tugma kerak emas
       updateSign(); updateSections();
     }
     function renderRent() {
@@ -1937,7 +2046,13 @@
       if (!S.trans) errs.trans = "Korobka turini tanlang.";
       if (!S.fuel) errs.fuel = "Yoqilg'i turini tanlang.";
       var price = formUsd();
-      if (isRentForm()) { if (!Object.keys(RENT_PER).some(function (k) { return digits(S.rent.prices[k]); })) errs.rent = "Kamida bitta ijara narxini yozing (kunlik, oylik...)."; }
+      if (isNasForm()) {
+        var nc = nasNum(S.nas.cash), nt = nasNum(S.nas.total), nd = nasNum(S.nas.down), nm = Number(S.nas.months) || 0;
+        if (!nc && !nt) errs.nas = "Naqd narxni yoki nasiyadagi umumiy narxni yozing — kamida bittasi kerak.";
+        else if (nc && nt && nt < nc) errs.nas = "Nasiyadagi narx naqd narxdan kam bo'lmasin.";
+        else if (nd && nd >= (nt || nc)) errs.nas = "Boshlang'ich to'lov umumiy narxdan kam bo'lsin.";
+        else if (nm > 60) errs.nas = "Muddat 60 oydan oshmasin.";
+      } else if (isRentForm()) { if (!Object.keys(RENT_PER).some(function (k) { return digits(S.rent.prices[k]); })) errs.rent = "Kamida bitta ijara narxini yozing (kunlik, oylik...)."; }
       else if (!digits(S.price)) errs.price = "Narxni yozing.";
       else if (price < 300) errs.price = S.currency === "UZS" ? "Narx juda past. So'mda to'liq yozing, masalan 127 000 000." : "Narx juda past. Dollarda yozing, masalan 8500.";
       else if (price > 500000) errs.price = "Narx juda baland. Real narxni yozing.";
@@ -1951,7 +2066,7 @@
       return errs;
     }
     function showErrors(errs) {
-      ["brand", "model", "year", "capacity", "paint", "color", "trans", "fuel", "price", "rent", "phone", "region", "photos", "video", "receipt"].forEach(function (k) { setError(refs, k, errs[k] || ""); });
+      ["brand", "model", "year", "capacity", "paint", "color", "trans", "fuel", "price", "nas", "rent", "phone", "region", "photos", "video", "receipt"].forEach(function (k) { setError(refs, k, errs[k] || ""); });
       var first = app.querySelector(".field.invalid");
       if (first) first.scrollIntoView({ behavior: "smooth", block: "center" });
     }
@@ -1968,7 +2083,8 @@
         paint: S.paint, color: S.color === "__other" ? S.colorCustom : S.color, trans: S.trans, fuel: S.fuel,
         price: S.currency === "UZS" ? String(formUzs()) : S.price, currency: S.currency === "UZS" ? "UZS" : "USD", phone: S.phone, phone2: S.phone2, region: S.region, history: S.history, barter: S.barter,
         nasiya: isRentForm() ? false : S.nasiya, nasiyaTerms: S.nasiyaTerms, offer: S.offer, urgent: S.urgent,
-        deal: isRentForm() ? "rent" : "sale", rent: isRentForm() ? rentPayload() : null,
+        deal: isRentForm() ? "rent" : isNasForm() ? "nasiya" : "sale", rent: isRentForm() ? rentPayload() : null,
+        nas: isNasForm() ? { cur: S.nas.cur, cash: String(nasNum(S.nas.cash) || ""), total: String(nasNum(S.nas.total) || ""), down: String(nasNum(S.nas.down) || ""), months: S.nas.months, monthly: String(nasNum(S.nas.monthly) || ""), req: S.nas.req, contract: S.nas.contract, docs: S.nas.docs, late: S.nas.late, note: S.nas.note } : null,
         photos: photos.map(function (p) { return p.ref || p.token; }),
         video: video ? (video.old ? "old" : video.token) : null,
         receipt: paid && receipt ? receipt.token : null,

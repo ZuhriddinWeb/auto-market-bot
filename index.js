@@ -876,13 +876,14 @@ function postLookState(ad) {
     drop: live && recentDrop(ad) && isAutoOn("st_drop"),
     prem: live && isAutoOn("st_premium") ? (isPremiumActive(ad) ? "premium" : isVipActive(ad) ? "vip" : null) : null,
     rent: isRentAd(ad) ? (ad.rent_status === "busy" ? "busy" : "free") : null, // 🔑 ijara: IJARA / BAND lentasi
+    nas: live && isNasAd(ad), // 💳 NASIYA lentasi
   };
 }
 // Rasm imzosi: rasm qayta chizilishi kerakmi (kartochka narxni ham ko'rsatadi). Hozirgi va «yangi matn» — rasmi bir xil
 const POST_LOOK_DEFAULT = "c|0|0|0|";
 function postLookSig(ad) {
   const st = postLookState(ad), img = imgStyle(), card = img !== "0";
-  return `${card ? (img === "k" ? "k" : "k" + img) : "c"}|${st.sold ? 1 : 0}|${st.drop ? 1 : 0}|${st.prem || 0}${st.rent ? "|r" + st.rent[0] : ""}|${card ? spNum(ad.price) + (ad.price_uzs ? "s" + Math.round(ad.price_uzs / 1e5) : "") : ""}`.slice(0, 40);
+  return `${card ? (img === "k" ? "k" : "k" + img) : "c"}|${st.sold ? 1 : 0}|${st.drop ? 1 : 0}|${st.prem || 0}${st.rent ? "|r" + st.rent[0] : ""}${st.nas ? "|n" : ""}|${card ? spNum(ad.price) + (ad.price_uzs ? "s" + Math.round(ad.price_uzs / 1e5) : "") : ""}`.slice(0, 40);
 }
 function lookFor(ad) { return { style: imgStyle(), ad, state: postLookState(ad) }; }
 async function savePostLook(ad) { await db.execute("UPDATE ads SET post_look = ? WHERE id = ?", [postLookSig(ad), ad.id]).catch(() => {}); }
@@ -1009,7 +1010,21 @@ async function buildChannelCaptionNew(ad, style) {
   }
   return addPriceVoteLine(c);
 }
+// 💳 Nasiya bloki — tanlangan matn uslubiga telefon qatoridan oldin qo'shiladi (1024 belgiga sig'masa — shartlarsiz)
+async function withNasiyaBlock(ad) {
+  const base = await buildChannelCaption({ ...ad, nasiya: "Yo'q", _nasDone: true });
+  const ins = (blk) => {
+    const m = /(📞|☎️) /.exec(base);
+    if (!m) return base + "\n" + blk;
+    const pre = base.slice(0, m.index);
+    return pre + (pre && !/[\n>]$/.test(pre) ? "\n" : "") + blk + "\n" + base.slice(m.index);
+  };
+  let c = ins(NAS.block(ad));
+  if (captionVisibleLength(c) > 1024) c = ins(NAS.block({ ...ad, nasiya_json: JSON.stringify({ ...NAS.parse(ad), req: {}, contract: "", docs: "", late: "", note: "" }) }));
+  return c;
+}
 async function buildChannelCaption(ad) {
+  if (isNasAd(ad) && !ad._nasDone) return withNasiyaBlock(ad);
   if (ad && ad.id) adOwnerCache.set(Number(ad.id), Number(ad.userId));
   const style = postStyle();
   if (ad) adDealCache.set(Number(ad.id), ad.deal_type === "rent" ? "rent" : "sale");
@@ -1649,6 +1664,7 @@ function statusDecor(st) {
   else if (st.prem === "vip") rib.push({ text: "★ VIP", bg: C.vip });
   if (st.drop) rib.push({ text: "▼ NARXI TUSHDI", bg: C.drop });
   if (st.rent) rib.unshift({ text: "IJARA", bg: "#6d3fd6" });
+  if (st.nas) rib.unshift({ text: "NASIYA", bg: "#ea580c" });
   if (st.rent === "busy") rib.push({ text: "● BAND", bg: "#d92d20" });
   return { sold: !!st.sold, ribbons: rib, frame: st.prem === "premium" ? C.gold : st.prem === "vip" ? C.vip : null };
 }
@@ -1975,6 +1991,10 @@ const AD_MAX_PRICE = 500000;
 const CUR = require("./currency").createCurrency({
   getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v), isOn: (k) => isAutoOn(k),
 });
+// 💳 Nasiya (nasiya.js): sotuvning bir turi, shartlar ads.nasiya_json da
+const NAS = require("./nasiya").createNasiya({ CUR });
+const isNasAd = (ad) => !!ad && !!ad.nasiya_json && ad.deal_type !== "rent";
+const nasOn = () => isAutoOn("nasiya_deal");
 // 🔑 Ijara (rent.js): deal_type = 'rent' e'lonlar
 const RENT = require("./rent").createRent({ CUR });
 const isRentAd = (ad) => !!ad && ad.deal_type === "rent";
@@ -2048,6 +2068,7 @@ function buildAdCaption(ad, priceBadge = "") {
     `💎 <b>Kraska:</b> ${ad.paint}\n🎨 <b>Rangi:</b> ${ad.color}\n` +
     `⚙️ <b>Korobka:</b> ${ad.trans}\n⛽ <b>Yoqilg'i:</b> ${ad.fuel}\n`;
   if (isRentAd(ad)) caption += RENT.plain(ad) + "\n";
+  if (isNasAd(ad)) caption += NAS.plain(ad) + "\n";
   if (ad.history && ad.history !== "Ko'rsatilmagan") caption += `🛠 <b>Tarixi:</b> ${ad.history}\n`;
   if (ad.barter && ad.barter !== "Yo'q") caption += `🔄 <b>Barter:</b> ${ad.barter}\n`;
   if (ad.nasiya && ad.nasiya !== "Yo'q") caption += `💳 <b>Nasiya:</b> ${ad.nasiya}\n`;
@@ -2141,6 +2162,7 @@ async function submitNewAdToAdmin({ ad, userId, firstName, source = "bot", recei
   if (ad.price_uzs) await db.execute("UPDATE ads SET price_uzs = ? WHERE id = ?", [ad.price_uzs, adId]).catch(() => {});
   if (adCat(ad) !== "car" || ad.capacity || ad.hours) await db.execute("UPDATE ads SET category = ?, capacity = ?, hours = ? WHERE id = ?", [adCat(ad), ad.capacity || null, ad.hours || null, adId]).catch(() => {});
   if (ad.phone2) await db.execute("UPDATE ads SET phone2 = ? WHERE id = ?", [ad.phone2, adId]).catch(() => {});
+  if (isNasAd(ad)) { const n = NAS.parse(ad), pf = NAS.priceFields(n); await db.execute("UPDATE ads SET nasiya_json = ?, price_is_cash = ?, nas_down = ? WHERE id = ?", [JSON.stringify(n), pf.price_is_cash, pf.down_pct, adId]).catch(() => {}); }
   if (isRentAd(ad)) await db.execute("UPDATE ads SET deal_type = 'rent', rent_json = ?, rent_status = 'free' WHERE id = ?", [JSON.stringify(ad.rent_json && typeof ad.rent_json === "object" ? ad.rent_json : RENT.parse(ad) || {}), adId]).catch(() => {});
   const paidText = receiptFileId ? `\n💳 <b>Pullik e'lon: ${somFmt(getPrice("ad"))}</b> — chek pastda. Qabul qilsangiz, to'lov tasdiqlangan bo'ladi.` : "";
 
@@ -2615,6 +2637,7 @@ async function submitAdEditToAdmin({ adId, ad, userId, firstName, source = "bot"
     [own.ad.id, userId, fullCarName, ad.brand_id || null, ad.model_id || null, ad.year, ad.probeg, ad.paint, ad.color, ad.trans, ad.fuel, ad.price, ad.phone, ad.region, ad.photos.join(","), ad.history || "Ko'rsatilmagan", ad.barter || "Yo'q", ad.nasiya || "Yo'q", ad.dealer_offer || null, ad.videoId || null]
   );
   const editId = result.insertId;
+  await db.execute("UPDATE ad_edits SET nasiya_json = ? WHERE editId = ?", [isNasAd(ad) ? JSON.stringify(NAS.parse(ad)) : null, editId]).catch(() => {});
   await db.execute("UPDATE ad_edits SET price_uzs = ?, category = ?, capacity = ?, hours = ?, deal_type = ?, rent_json = ?, phone2 = ? WHERE editId = ?", [ad.price_uzs || null, adCat(ad), ad.capacity || null, ad.hours || null, isRentAd(ad) ? "rent" : "sale", isRentAd(ad) ? JSON.stringify(RENT.parse(ad) || {}) : null, ad.phone2 || null, editId]).catch(() => {});
 
   // Kollaj yasalmasa (Telegram'dan yuklab bo'lmasa) — birinchi rasm file_id bilan yuboriladi, e'lon yo'qolmaydi
@@ -3114,6 +3137,7 @@ AUTO_POSTS.push({ key: "referral", group: "tizim", btn: "Do'st taklif qilish →
 AUTO_POSTS.push({ key: "rent_digest", group: "kanal", btn: "Ijara: bo'sh mashinalar", title: "🔑 Kanalda «Bugun ijaraga bo'sh mashinalar» ro'yxati — kuniga 2 marta (09:00, 18:30)", when: "09:00 va 18:30", run: () => rentSvc.postDigest() });
 AUTO_POSTS.push({ key: "rent", group: "tizim", btn: "Ijara e'lonlari", title: "🔑 Ijaraga berish e'lonlari (kunlik/oylik narx, zalog, haydovchi, shartlar). Bozorda «Sotuv | Ijara»", when: "e'lon berishda va bozorda" });
 AUTO_POSTS.push({ key: "rent_requests", group: "tizim", btn: "Ijaraga so'rov tugmasi", title: "🔑 Ijara postida «Ijaraga so'rov»: sana va kunni tanlab egasiga yuboradi, rozi bo'lsa raqamlar almashadi", when: "ijara postida" });
+AUTO_POSTS.push({ key: "nasiya_deal", group: "tizim", btn: "«Nasiyaga beraman» bo'limi", title: "💳 E'lon berishda «Sotaman | Nasiyaga | Ijaraga»: naqd/nasiya narxi, boshlang'ich, muddat (60 oygacha), shartlar. Bozorda «Nasiyaga» filtri", when: "e'lon berishda" });
 AUTO_POSTS.push({ key: "rent_calendar", group: "tizim", btn: "Ijara kalendari", title: "📅 Ijara e'lonida band kunlar kalendari: egasi kunlarni belgilaydi, qabul qilingan so'rovlar o'zi band bo'ladi, band kunlarga so'rov yuborib bo'lmaydi", when: "ijara e'lonida" });
 AUTO_POSTS.push({ key: "credit_calc", group: "tizim", btn: "E'londa kredit kalkulyatori", title: "💳 Sotuv e'lonida «Kredit / bo'lib to'lash: oyiga qancha?» hisobi (foiz: /kredit buyrug'i bilan)", when: "e'lon sahifasida" });
 AUTO_POSTS.push({ key: "rent_remind", group: "tizim", btn: "Ijara: «hali bo'shmi?» eslatma", title: "🔔 Ijara e'loni egasiga haftada bir marta «mashina hali bo'shmi?» — 🟢 Bo'sh / 🔴 Band", when: "har 7 kunda" });
@@ -5131,7 +5155,7 @@ async function createAdConversation(conversation, ctx) {
   });
   let isFullUpdate = false; 
   let updateAdId = null;
-  let step = rentOn() ? "DEAL" : catsOn() ? "CAT" : "BRAND"; // 🔑 avval sotuv/ijara, 🚚 keyin toifa (admin paneldan o'chirilsa — o'tkaziladi)
+  let step = rentOn() || nasOn() ? "DEAL" : catsOn() ? "CAT" : "BRAND"; // 🔑 avval sotuv/ijara, 🚚 keyin toifa (admin paneldan o'chirilsa — o'tkaziladi)
 
   const cbData = ctx.callbackQuery?.data;
 
@@ -5171,6 +5195,7 @@ async function createAdConversation(conversation, ctx) {
       ad.price_uzs = existingAd.price_uzs || null;
       ad.category = existingAd.category || "car"; ad.capacity = existingAd.capacity || null; ad.hours = existingAd.hours || null;
       ad.deal_type = existingAd.deal_type === "rent" ? "rent" : "sale"; ad.rent_json = RENT.parse(existingAd); ad.phone2 = existingAd.phone2 || null;
+      ad.nasiya_json = NAS.parse(existingAd); if (ad.nasiya_json) ad._ni = JSON.parse(JSON.stringify(ad.nasiya_json)); // 💳
       if (ad.rent_json) ad._ri = JSON.parse(JSON.stringify(ad.rent_json));
       ad.phone = existingAd.phone;
       ad.region = existingAd.region;
@@ -5209,15 +5234,104 @@ async function createAdConversation(conversation, ctx) {
         return { data: res.callbackQuery?.data || null, text: res.message?.text || null };
       };
       // Ijarada barter va nasiya so'ralmaydi
+      if (isNasAd(ad) && step === "NASIYA") { ad.nasiya = NAS.summary(NAS.parse(ad)); step = isEditing ? "PREVIEW" : (isDealerUser ? "OFFER" : "URGENT"); continue; }
       if (isRentAd(ad) && (step === "BARTER" || step === "NASIYA")) { ad.barter = "Yo'q"; ad.nasiya = "Yo'q"; step = isEditing ? "PREVIEW" : (isDealerUser ? "OFFER" : "URGENT"); continue; }
       if (step === "DEAL") {
-        const kb = new InlineKeyboard().text("🏷 Sotaman", "deal:sale").text("🔑 Ijaraga beraman", "deal:rent").row().text("❌ Bekor qilish", "cancel_ad");
-        const a = await ask("📝 <b>Nima qilmoqchisiz?</b>\n<i>🔑 Ijara — kunlik, haftalik yoki oylik ijaraga berish</i>", kb);
+        const kb = new InlineKeyboard().text("🏷 Sotaman", "deal:sale");
+        if (nasOn()) kb.text("💳 Nasiyaga beraman", "deal:nas");
+        if (rentOn()) kb.row().text("🔑 Ijaraga beraman", "deal:rent");
+        kb.row().text("❌ Bekor qilish", "cancel_ad");
+        const a = await ask(`📝 <b>Nima qilmoqchisiz?</b>${nasOn() ? "\n<i>💳 Nasiya — bo'lib to'lashga sotish (boshlang'ich, muddat, oylik to'lov)</i>" : ""}${rentOn() ? "\n<i>🔑 Ijara — kunlik, haftalik yoki oylik ijaraga berish</i>" : ""}`, kb);
         if (a.cancel) { await cancelFlow(); return; }
         await deleteMsgs(ctx, chatToClean);
-        const m = /^deal:(sale|rent)$/.exec(a.data || ""); if (!m) continue;
-        ad.deal_type = m[1];
+        const m = /^deal:(sale|rent|nas)$/.exec(a.data || ""); if (!m) continue;
+        ad.deal_type = m[1] === "rent" ? "rent" : "sale";
+        ad._wantNas = m[1] === "nas"; if (!ad._wantNas) { ad.nasiya_json = null; ad._ni = null; }
         step = catsOn() ? "CAT" : "BRAND";
+        continue;
+      }
+      // ===== 💳 Nasiya shartlari (narx o'rniga). Naqd va umumiy narx, boshlang'ich — ixtiyoriy (narxlardan kamida bittasi) =====
+      if (step === "NAS_CASH" || step === "NAS_TOTAL") {
+        ad._ni = ad._ni || { cur: CUR.enabled() ? "UZS" : "USD", req: {} };
+        const ni = ad._ni, isCash = step === "NAS_CASH", key = isCash ? "cash" : "total";
+        const kb = new InlineKeyboard();
+        if (CUR.enabled()) kb.text(`${ni.cur === "UZS" ? "✅ " : ""}so'm`, "nc:UZS").text(`${ni.cur === "USD" ? "✅ " : ""}$`, "nc:USD").row();
+        kb.text(`⏭ ${ni[key] ? "Shunday qoldirish" : "O'tkazib yuborish"}`, "n_skip").row().text("🔙 Orqaga", "n_back").text("❌ Bekor", "cancel_ad");
+        const ex = ni.cur === "UZS" ? (isCash ? "118 000 000 yoki 118 mln" : "127 000 000 yoki 127 mln") : (isCash ? "9000" : "9800");
+        const txt = isCash
+          ? `💰 <b>Naqd narxi</b> <i>(ixtiyoriy)</i> — bir yo'la to'lansa qancha?\n<i>Masalan: ${ex}.</i>\n\nℹ️ Naqd narx va nasiyadagi narxning <b>kamida bittasini</b> yozing. Bozor narxi bilan naqd narx solishtiriladi.`
+          : `💳 <b>Nasiyadagi umumiy narxi</b> <i>(ixtiyoriy)</i> — bo'lib to'lansa jami qancha?\n<i>Masalan: ${ex}.</i>${ni.cash ? `\n\nNaqd narx: ${NAS.money(ni.cash, ni.cur, false)}` : ""}`;
+        const a = await ask(txt + (ni[key] ? `\n\nHozir: <b>${NAS.money(ni[key], ni.cur, false)}</b>` : ""), kb);
+        if (a.cancel) { await cancelFlow(); return; }
+        await deleteMsgs(ctx, chatToClean);
+        if (a.data === "n_back") { step = isCash ? "FUEL" : "NAS_CASH"; continue; }
+        if (a.data && a.data.startsWith("nc:")) { ni.cur = a.data.slice(3); ni.cash = 0; ni.total = 0; ni.down = 0; ni.monthly = 0; continue; }
+        if (a.text) {
+          const v = NAS.num(a.text, ni.cur);
+          const u = ni.cur === "USD" ? v : v / CUR.rate();
+          if (!(u >= 300 && u <= 1000000)) { const m = await ctx.reply("❗️ Narxni to'g'ri yozing (" + ex + ")."); chatToClean.push(m.message_id); continue; }
+          ni[key] = v;
+        }
+        if (!isCash && !ni.cash && !ni.total) { const m = await ctx.reply("❗️ Naqd narx yoki nasiyadagi narxdan kamida bittasini yozing."); chatToClean.push(m.message_id); step = "NAS_CASH"; continue; }
+        step = isCash ? "NAS_TOTAL" : "NAS_DOWN"; continue;
+      }
+      if (step === "NAS_DOWN") {
+        const ni = ad._ni, base = ni.total || ni.cash;
+        const kb = new InlineKeyboard().text("Boshlang'ichsiz", "nd:0");
+        [10, 20, 30, 50].forEach((p) => kb.text(`${p}%`, `nd:${p}`));
+        kb.row().text(`⏭ ${ni.down ? "Shunday qoldirish" : "O'tkazib yuborish"}`, "n_skip").row().text("🔙 Orqaga", "n_back").text("❌ Bekor", "cancel_ad");
+        const a = await ask(`🔹 <b>Boshlang'ich to'lov</b> <i>(ixtiyoriy)</i>\nSummani yozing (${ni.cur === "UZS" ? "masalan: 38 mln" : "masalan: 3000"}) yoki foizni tanlang — ${NAS.money(base, ni.cur, false)} dan hisoblanadi.${ni.down ? `\n\nHozir: <b>${NAS.money(ni.down, ni.cur, false)}</b> (${Math.round((ni.down / base) * 100)}%)` : ""}`, kb);
+        if (a.cancel) { await cancelFlow(); return; }
+        await deleteMsgs(ctx, chatToClean);
+        if (a.data === "n_back") { step = "NAS_TOTAL"; continue; }
+        if (a.data && a.data.startsWith("nd:")) { const p = Number(a.data.slice(3)); ni.down = p ? Math.round((base * p) / 100 / (ni.cur === "UZS" ? 100000 : 10)) * (ni.cur === "UZS" ? 100000 : 10) : 0; }
+        else if (a.text) {
+          const v = NAS.num(a.text, ni.cur);
+          if (!(v > 0 && v < base)) { const m = await ctx.reply("❗️ Boshlang'ich to'lov umumiy narxdan kam bo'lishi kerak."); chatToClean.push(m.message_id); continue; }
+          ni.down = v;
+        }
+        step = "NAS_MONTHS"; continue;
+      }
+      if (step === "NAS_MONTHS") {
+        const ni = ad._ni;
+        const kb = new InlineKeyboard();
+        require("./nasiya").MONTHS.forEach((m, i) => { kb.text(`${ni.months === m ? "✅ " : ""}${m} oy`, `nm:${m}`); if (i === 3) kb.row(); });
+        kb.row().text("⏭ Kelishiladi", "nm:0").row().text("🔙 Orqaga", "n_back").text("❌ Bekor", "cancel_ad");
+        const a = await ask("📅 <b>Muddat</b> — necha oyga bo'lib to'lanadi? <i>(60 oygacha)</i>\nTanlang yoki sonini yozing (masalan: 15).", kb);
+        if (a.cancel) { await cancelFlow(); return; }
+        await deleteMsgs(ctx, chatToClean);
+        if (a.data === "n_back") { step = "NAS_DOWN"; continue; }
+        let mo = a.data && a.data.startsWith("nm:") ? Number(a.data.slice(3)) : parseInt(String(a.text || "").replace(/\D/g, ""), 10);
+        if (!(mo >= 0 && mo <= 60)) { const m = await ctx.reply("❗️ Muddat 1 dan 60 oygacha bo'lishi kerak."); chatToClean.push(m.message_id); continue; }
+        ni.months = mo; ni.monthly = 0; step = "NAS_COND"; continue;
+      }
+      if (step === "NAS_COND") {
+        const ni = ad._ni; ni.req = ni.req || {};
+        const cyc = (k, vals) => { const i = vals.indexOf(ni[k] || ""); ni[k] = vals[(i + 1) % vals.length]; };
+        const { CONTRACT, DOCS, LATE } = require("./nasiya");
+        const opts = [
+          ["pp", `${ni.req.passport ? "✅" : "▫️"} Pasport kerak`, () => { ni.req.passport = !ni.req.passport; }],
+          ["gr", `${ni.req.guarantor ? "✅" : "▫️"} Kafil kerak`, () => { ni.req.guarantor = !ni.req.guarantor; }],
+          ["jb", `${ni.req.job ? "✅" : "▫️"} Rasmiy ish joyi`, () => { ni.req.job = !ni.req.job; }],
+          ["ct", `📄 ${CONTRACT[ni.contract] || "Shartnoma: tanlang"}`, () => cyc("contract", ["", "notary", "receipt", "bank"])],
+          ["dc", `🔑 ${DOCS[ni.docs] || "Hujjat: tanlang"}`, () => cyc("docs", ["", "proxy", "after"])],
+          ["lt", `⏰ ${LATE[ni.late] || "Kechiksa: tanlang"}`, () => cyc("late", ["", "none", "deal"])],
+        ];
+        const kb = new InlineKeyboard();
+        opts.forEach(([k, t], i) => { kb.text(t, `nq:${k}`); if (i === 2 || i > 2) kb.row(); });
+        kb.row().text("➡️ Tayyor", "nq_done").row().text("🔙 Orqaga", "n_back").text("❌ Bekor", "cancel_ad");
+        const prev = NAS.normalize(ni);
+        const a = await ask(`📋 <b>Nasiya shartlari</b> — keraklilarini belgilang (bosib o'zgartiriladi):${prev.nas ? `\n\n<i>${escapeHtml(NAS.short(prev.nas))}</i>` : ""}`, kb);
+        if (a.cancel) { await cancelFlow(); return; }
+        await deleteMsgs(ctx, chatToClean);
+        if (a.data === "n_back") { step = "NAS_MONTHS"; continue; }
+        if (a.data && a.data.startsWith("nq:")) { const o = opts.find((x) => x[0] === a.data.slice(3)); if (o) o[2](); continue; }
+        if (a.data !== "nq_done") continue;
+        const fin = NAS.normalize(ni);
+        if (fin.error) { const m = await ctx.reply("❗️ " + fin.error); chatToClean.push(m.message_id); step = "NAS_CASH"; continue; }
+        ad.nasiya_json = fin.nas; ad.nasiya = NAS.summary(fin.nas);
+        const pf = NAS.priceFields(fin.nas); ad.price = pf.price; ad.price_uzs = pf.price_uzs; ad.price_is_cash = pf.price_is_cash;
+        step = isEditing ? "PREVIEW" : "PHONE";
         continue;
       }
       // ===== 🔑 Ijara shartlari (narx o'rniga) =====
@@ -5556,6 +5670,7 @@ else if (step === "MODEL") {
       }
 
       else if (step === "PRICE" && isRentAd(ad)) { step = "RENT_PRICE"; continue; }
+      else if (step === "PRICE" && (ad._wantNas || isNasAd(ad))) { step = "NAS_CASH"; continue; }
       else if (step === "PRICE") {
         // 💱 Valyuta: dollar yoki so'm (admin paneldan «So'mda narx» o'chirilsa — faqat dollar)
         if (!ad.priceCur) ad.priceCur = ad.price_uzs ? "UZS" : "USD";
@@ -7893,6 +8008,8 @@ bot.callbackQuery(/^approve_edit:(\d+)/, async (ctx) => {
     );
     await db.execute("UPDATE ads SET price_uzs = ?, category = ?, capacity = ?, hours = ?, phone2 = ? WHERE id = ?", [editData.price_uzs || null, adCat(editData), editData.capacity || null, editData.hours || null, editData.phone2 || null, oldAd.id]).catch(() => {});
     if (editData.deal_type === "rent") await db.execute("UPDATE ads SET deal_type = 'rent', rent_json = ? WHERE id = ?", [editData.rent_json, oldAd.id]).catch(() => {});
+    { const n = editData.nasiya_json ? NAS.parse(editData) : null, pf = n ? NAS.priceFields(n) : null; // 💳 nasiya qo'shildi/olib tashlandi
+      await db.execute("UPDATE ads SET nasiya_json = ?, price_is_cash = ?, nas_down = ? WHERE id = ?", [n ? JSON.stringify(n) : null, pf ? pf.price_is_cash : 1, pf ? pf.down_pct : null, oldAd.id]).catch(() => {}); }
 
     await db.execute("DELETE FROM ad_edits WHERE editId = ?", [editId]);
     if (fs.existsSync(collagePath)) fs.unlinkSync(collagePath);
@@ -9038,7 +9155,7 @@ setInterval(checkVipExpiry, 10 * 60 * 1000).unref();
 setTimeout(checkVipExpiry, 60 * 1000).unref();
 
 setInterval(() => runScheduledPosts(new Date()), 60 * 1000 * 30);
-module.exports = { postLookSig, imgStyle, capStyle, services, quickSell, referral, RENT, rentSvc, buildRentCaption, importer, kanal, publishApprovedAd, recentActions, BASE_TIMELINE, AUTO_POSTS, pmPublish, pmTick, pmParseWhen, postStyle, buildChannelCaption, renderAdImage, updateChannelPost, refreshChannelCaption, AD_CHANNEL_MARKUP_FN: (...a) => AD_CHANNEL_MARKUP(...a), offers, offerCounterWait, buildWeeklyReport, sendWeeklyAnalytics, CHART_POSTS, publishChartPost, charts, nudgeLowViewAds, loadBotSettings, alertMatchesAd, notifyAlertsForAd, flushNotifyQueue, deliverNotice, runScheduledPosts, addPriceVoteLine, AD_CHANNEL_MARKUP, checkVipExpiry, changeAdPrice, useFreeUp, finishSalonAppAds, downloadBuffer, createCollage, submitNewAdToAdmin }; // testlar uchun
+module.exports = { market, NAS, postLookSig, imgStyle, capStyle, services, quickSell, referral, RENT, rentSvc, buildRentCaption, importer, kanal, publishApprovedAd, recentActions, BASE_TIMELINE, AUTO_POSTS, pmPublish, pmTick, pmParseWhen, postStyle, buildChannelCaption, renderAdImage, updateChannelPost, refreshChannelCaption, AD_CHANNEL_MARKUP_FN: (...a) => AD_CHANNEL_MARKUP(...a), offers, offerCounterWait, buildWeeklyReport, sendWeeklyAnalytics, CHART_POSTS, publishChartPost, charts, nudgeLowViewAds, loadBotSettings, alertMatchesAd, notifyAlertsForAd, flushNotifyQueue, deliverNotice, runScheduledPosts, addPriceVoteLine, AD_CHANNEL_MARKUP, checkVipExpiry, changeAdPrice, useFreeUp, finishSalonAppAds, downloadBuffer, createCollage, submitNewAdToAdmin }; // testlar uchun
 
 // ==============================================================
 // 🧯 JAVOBSIZ TUGMALAR (eng oxirida turishi shart — boshqa handlerlardan keyin)
@@ -9234,6 +9351,8 @@ dbReady.finally(async () => {
     // 🔑 Ijara
     "ALTER TABLE ads ADD COLUMN deal_type VARCHAR(8) NOT NULL DEFAULT 'sale'", "ALTER TABLE ads ADD COLUMN rent_json TEXT NULL", "ALTER TABLE ads ADD COLUMN rent_status VARCHAR(8) NULL",
     "ALTER TABLE ads ADD COLUMN rent_from DATE NULL", "ALTER TABLE ads ADD COLUMN rent_remind_at DATETIME NULL", "ALTER TABLE ads ADD INDEX idx_ads_deal (deal_type, status)",
+    "ALTER TABLE ads ADD COLUMN nasiya_json TEXT NULL", "ALTER TABLE ads ADD COLUMN price_is_cash TINYINT NOT NULL DEFAULT 1", "ALTER TABLE ads ADD COLUMN nas_down INT NULL",
+    "ALTER TABLE ad_edits ADD COLUMN nasiya_json TEXT NULL", // 💳 nasiya
     "ALTER TABLE ads ADD COLUMN phone2 VARCHAR(20) NULL", "ALTER TABLE ad_edits ADD COLUMN phone2 VARCHAR(20) NULL", // ☎️ 2-raqam
     "ALTER TABLE ad_edits ADD COLUMN deal_type VARCHAR(8) NOT NULL DEFAULT 'sale'", "ALTER TABLE ad_edits ADD COLUMN rent_json TEXT NULL",
     `CREATE TABLE IF NOT EXISTS rent_requests (id INT AUTO_INCREMENT PRIMARY KEY, ad_id BIGINT, user_id BIGINT, owner_id BIGINT, start_date DATE NULL, days INT,
@@ -9249,8 +9368,8 @@ dbReady.finally(async () => {
       VIP_PRICE, VIP_CARD, VIP_CARD_NAME, payCard, payCardName, salonDailyLimit, promoEnabled,
       // Bot ham, Mini App ham aynan shu funksiyalarni chaqiradi:
       checkCanPostAd, submitNewAdToAdmin, sanitizeText, normalizePhone, parseAdPrice, currency: CUR, catsOn: () => catsOn(),
-      referral, quickSell, services, RENT, rentSvc,
-      flags: () => ({ creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), cabinet: isAutoOn("dealer_cabinet") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"),
+      referral, quickSell, services, RENT, rentSvc, NAS, nasOn: () => nasOn(),
+      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), cabinet: isAutoOn("dealer_cabinet") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"),
       requestSoldToAdmin, changeAdPrice, submitAdEditToAdmin, submitVipRequest, useFreeUp,
       estimateCarPrice, market, submitDealerApplication, getSalonAdStatus, submitSalonAd, getReferralInfo,
       logUserAction, getAdVotes,
