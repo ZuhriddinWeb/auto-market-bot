@@ -840,10 +840,20 @@ const recentDrop = (ad) => !!(ad && ad.old_price && ad.price_dropped_at && Date.
 // 🎨 KANAL POSTI KO'RINISHI (Admin → Avto-xabarlar): "0" — hozirgidek, "1" — e'lon kartochkasi, "2" — yangi matn
 // + holat belgilari: SOTILDI muhri, NARXI TUSHDI, Premium/VIP ramka (har biri alohida yoqiladi)
 // =====================================================================
+// 🎨 Post ikki qismdan iborat va har biri ALOHIDA tanlanadi: tepadagi RASM (post:img) va pastdagi MATN (post:cap)
+//   Eski yagona sozlama (post:style 0–4) saqlanadi: yangi sozlamalar hali tanlanmagan bo'lsa, undan olinadi
 const POST_STYLES = { "0": "Hozirgidek", "1": "E'lon kartochkasi", "2": "Yangi matn", "3": "Jadval (ramkali)", "4": "Jadval (yengil)" };
-const CARD_STYLES = new Set(["1", "3", "4"]); // rasmi «e'lon kartochkasi» bo'lgan ko'rinishlar
-const isCardStyle = (st) => CARD_STYLES.has(st);
-function postStyle() { const v = botSettings.get("post:style"); return POST_STYLES[v] ? v : "0"; }
+const IMG_STYLES = { "0": "Kollaj (hozirgidek)", "k": "E'lon kartochkasi", "p": "Premium", "m": "Bozor shkalasi", "b": "Brend ramka" };
+const CAP_STYLES = { "0": "Hozirgidek", "1": "Qisqa", "2": "Bo'limli", "3": "Jadval (ramkali)", "4": "Jadval (yengil)", "A": "Ixcham", "B": "Bozor tahlili bilan", "C": "Sotuvchi e'loni uslubi" };
+const LEGACY_STYLE = { "0": ["0", "0"], "1": ["k", "1"], "2": ["0", "2"], "3": ["k", "3"], "4": ["k", "4"] };
+const legacyStyle = () => LEGACY_STYLE[botSettings.get("post:style")] || LEGACY_STYLE["0"];
+function imgStyle() { const v = botSettings.get("post:img"); return IMG_STYLES[v] ? v : legacyStyle()[0]; }
+function capStyle() { const v = botSettings.get("post:cap"); return CAP_STYLES[v] ? v : legacyStyle()[1]; }
+const isCardStyle = (st) => !!st && st !== "0" && (IMG_STYLES[st] !== undefined || ["1", "3", "4"].includes(st)); // rasmda narx bor (kartochka va yangi rasmlar)
+const imgCard = () => imgStyle() !== "0";
+// postStyle() — MATN uslubi (eski kod «"0" — hozirgi matn va tugmalar» ma'nosida ishlatadi)
+function postStyle() { return capStyle(); }
+const styleName = () => `🖼 ${IMG_STYLES[imgStyle()]} + 📝 ${CAP_STYLES[capStyle()]}`;
 const adDealCache = new Map(); // adId -> "sale" | "rent" (kanal tugmalari uchun: ijarada «Ijaraga so'rov»)
 const adOwnerCache = new Map(); // adId -> userId («Narx taklif» tugmasi admin e'lonlarida chiqmasligi uchun)
 const hashTag = (v) => { const t = String(v || "").replace(/[^\p{L}\p{N}_]+/gu, "_").replace(/^_+|_+$/g, ""); return t && !/^\d+$/.test(t) ? `#${t}` : ""; };
@@ -869,10 +879,10 @@ function postLookState(ad) {
 // Rasm imzosi: rasm qayta chizilishi kerakmi (kartochka narxni ham ko'rsatadi). Hozirgi va «yangi matn» — rasmi bir xil
 const POST_LOOK_DEFAULT = "c|0|0|0|";
 function postLookSig(ad) {
-  const st = postLookState(ad), card = isCardStyle(postStyle());
-  return `${card ? "k" : "c"}|${st.sold ? 1 : 0}|${st.drop ? 1 : 0}|${st.prem || 0}${st.rent ? "|r" + st.rent[0] : ""}|${card ? spNum(ad.price) + (ad.price_uzs ? "s" + Math.round(ad.price_uzs / 1e5) : "") : ""}`.slice(0, 40);
+  const st = postLookState(ad), img = imgStyle(), card = img !== "0";
+  return `${card ? (img === "k" ? "k" : "k" + img) : "c"}|${st.sold ? 1 : 0}|${st.drop ? 1 : 0}|${st.prem || 0}${st.rent ? "|r" + st.rent[0] : ""}|${card ? spNum(ad.price) + (ad.price_uzs ? "s" + Math.round(ad.price_uzs / 1e5) : "") : ""}`.slice(0, 40);
 }
-function lookFor(ad) { return { style: postStyle(), ad, state: postLookState(ad) }; }
+function lookFor(ad) { return { style: imgStyle(), ad, state: postLookState(ad) }; }
 async function savePostLook(ad) { await db.execute("UPDATE ads SET post_look = ? WHERE id = ?", [postLookSig(ad), ad.id]).catch(() => {}); }
 async function dealerBadgeOf(ad) {
   try {
@@ -941,6 +951,47 @@ async function buildChannelCaptionNew(ad, style) {
     c += `\n${cat === "special" ? "⏱" : "🛣"} ${km}${cap ? ` · 🏋️ ${cap}` : ""} · ⚙️ ${tr} · ⛽ ${fuel}\n🎨 ${escapeHtml(ad.color || "—")} · 💎 ${escapeHtml(ad.paint || "—")}\n`;
     if (extra.length) c += `<blockquote expandable>${extra.join("\n")}</blockquote>`;
     c += `📞 <code>${phone}</code>\n${tags ? tags + "\n" : ""}${idLine}\n\n⚠️ <i>Mashina savdosiga admin javobgar emas. Mashinani ko'rmasdan oldindan pul o'tkazmang!</i>\n👉 <a href="${invite}">Kanalga obuna bo'lish</a>`;
+  } else if (style === "A") {
+    // ⚡ Ixcham: nomi, narx va baho; ma'lumotlar 2 qatorda; ogohlantirish yig'iladigan blokda
+    const verdict = mk ? (mk.kind === "cheap" ? `🔥 <i>bozordan ${Math.abs(mk.diff)}% arzon</i>` : mk.kind === "market" ? "👍 <i>bozor narxida</i>" : "") : "";
+    c = head + catHead + `<b>${car} · ${escapeHtml(ad.year)}</b>\n`;
+    c += drop ? `💰 <s>${OLD}</s> <b>${P}</b> 📉\n` : `💰 <b>${P}</b>${verdict ? "  ·  " + verdict : ""}\n`;
+    const l1 = [`🗓 ${escapeHtml(ad.year)}`, `${cat === "special" ? "⏱" : "🛣"} ${km}`, cap ? `🏋️ ${escapeHtml(cap)}` : `⚙️ ${tr}`].filter(Boolean).join("  ·  ");
+    const l2 = [`⛽ ${fuel}`, isFilled(ad.color) || isFilled(ad.paint) ? `🎨 ${[ad.color, ad.paint].filter(isFilled).map(escapeHtml).join(", ").toLowerCase().replace(/^./, (x) => x.toUpperCase())}` : "", ad.region ? `📍 ${escapeHtml(ad.region)}` : ""].filter(Boolean).join("  ·  ");
+    c += `\n${l1}\n${l2}\n`;
+    if (extra.length) c += `<blockquote expandable>${extra.join("\n")}</blockquote>`;
+    c += `\n📞 <code>${phone}</code>\n${tags}${ad.id ? `${tags ? " · " : ""}🆔 ${ad.id}` : ""}\n`;
+    c += `<blockquote expandable>⚠️ Mashinani ko'rmasdan oldindan pul o'tkazmang. Savdoga admin javobgar emas.\n👉 <a href="${invite}">Kanalga obuna bo'lish</a></blockquote>`;
+  } else if (style === "B") {
+    // 📊 Bozor tahlili bilan: narx oralig'i va baho alohida blokda
+    const alt = ad.price_uzs ? "" : (CUR.rate() > 0 ? ` <i>(≈ ${CUR.fmtUzs(CUR.toUzs(parseInt(ad.price, 10) || 0), true)})</i>` : "");
+    c = head + catHead + `<b>🚗 ${car}, ${escapeHtml(ad.year)}</b>\n`;
+    c += drop ? `<b>💰</b> <s>${OLD}</s> <b>${P}</b> 📉 −${spNum((parseInt(ad.old_price) || 0) - (parseInt(ad.price) || 0))}$\n` : `<b>💰 ${P}</b>${alt}\n`;
+    if (mk) {
+      const verdict = mk.kind === "cheap" ? `🔥 Bu e'lon — <b>bozordan ${Math.abs(mk.diff)}% arzon</b>` : mk.kind === "market" ? "👍 Bu e'lon — <b>bozor narxida</b>" : `🤔 Bu e'lon bozordan ${Math.abs(mk.diff)}% qimmatroq`;
+      c += `<blockquote>📊 <b>Bozor narxi:</b> ${spNum(mk.low || mk.min)} – ${spNum(mk.high || mk.max)}$\n${verdict}\n🔎 ${mk.count} ta o'xshash e'lon asosida</blockquote>`;
+    }
+    const kmTxt = `${km}${cap ? " · " + escapeHtml(cap) : ""}`;
+    c += `\n<b>Asosiy:</b> ${kmTxt} · ${tr} · ${fuel}\n`;
+    const hol = [isFilled(ad.color) ? escapeHtml(ad.color).toLowerCase() + " rang" : "", isFilled(ad.paint) ? "kraska " + escapeHtml(ad.paint).toLowerCase() : ""].filter(Boolean).join(", ");
+    if (hol) c += `<b>Holati:</b> ${hol}\n`;
+    if (ad.region) c += `<b>Joyi:</b> ${escapeHtml(ad.region)}\n`;
+    if (extra.length) c += `<blockquote expandable>${extra.join("\n")}</blockquote>`;
+    c += `\n📞 <code>${phone}</code>\n${tags ? tags + "\n" : ""}${ad.id ? `🆔 ${ad.id} · ` : ""}⚠️ <i>Ko'rmasdan pul o'tkazmang!</i> 👉 <a href="${invite}">Obuna</a>`;
+  } else if (style === "C") {
+    // 📝 Sotuvchi e'loni uslubi: ✅ ro'yxat va sotuvchi izohi
+    c = head + catHead + `🔵 <b>SOTILADI — ${car}</b>\n\n`;
+    const L = [`${escapeHtml(ad.year)}-yil, ${cat === "special" ? "ishlagan: " + km : km + " yurgan"}`, cap ? `Yuk ko'tarish: ${escapeHtml(cap)}` : "",
+      `${tr ? tr + " karobka" : ""}${tr && fuel ? ", " : ""}${fuel ? fuel.toLowerCase() : ""}`,
+      [isFilled(ad.color) ? escapeHtml(ad.color) + " rang" : "", isFilled(ad.paint) ? "kraskasi " + escapeHtml(ad.paint).toLowerCase() : ""].filter(Boolean).join(", "),
+      ad.region ? `${escapeHtml(ad.region)}${/sh\.|vil\./.test(ad.region) ? "" : " viloyati"}` : "",
+      isFilled(ad.barter) ? `Barter: ${escapeHtml(ad.barter)}` : "", isFilled(ad.nasiya) ? `Nasiyaga beriladi: ${escapeHtml(ad.nasiya)}` : ""].filter((x) => x && x.trim());
+    c += L.map((x) => `✅ ${x}`).join("\n") + "\n\n";
+    const verdict = mk ? (mk.kind === "cheap" ? ` — 🔥 bozordan ${Math.abs(mk.diff)}% arzon` : mk.kind === "market" ? " — 👍 bozor narxida" : "") : "";
+    c += drop ? `💵 <b>Narxi:</b> <s>${OLD}</s> <b>${P}</b> 📉\n` : `💵 <b>Narxi: ${P}</b>${verdict}\n`;
+    const note = [ad.inspected ? `🔍 Tekshirilgan: ${escapeHtml(ad.inspected)}` : "", isFilled(ad.history) ? `💬 <i>${escapeHtml(ad.history)}</i>` : "", ad.dealer_offer ? `🎁 ${escapeHtml(ad.dealer_offer)}` : ""].filter(Boolean);
+    if (note.length) c += `<blockquote>${note.join("\n")}</blockquote>`;
+    c += `\n☎️ <code>${phone}</code>\n🔖 ${tags}${ad.id ? ` · ID ${ad.id}` : ""}\n\n⚠️ <i>Oldindan pul o'tkazmang.</i> 👉 <a href="${invite}">Kanalga obuna</a>`;
   } else {
     const line = "━━━━━━━━━━━━━━";
     c = head + catHead + `${CATS[cat].emoji} <b>${car.toUpperCase()} · ${escapeHtml(ad.year)}</b>\n`;
@@ -1629,6 +1680,42 @@ async function createCardImage(buffers, badgeInfo, look) {
   await sharp({ create: { width: POSTCARD.CARD.W, height: POSTCARD.CARD.H, channels: 3, background: "#ffffff" } }).composite(composites).jpeg({ quality: 88 }).toFile(out);
   return out;
 }
+// 🖼 Yangi rasmlar: p — Premium, m — Bozor shkalasi, b — Brend ramka (postcard2.js)
+const POSTCARD2 = require("./postcard2");
+async function createCardImage2(buffers, badgeInfo, look) {
+  const ad = look.ad, st = look.state || {};
+  const price = parseInt(String(ad.price).replace(/\D/g, ""), 10) || 0, old = parseInt(String(ad.old_price || "").replace(/\D/g, ""), 10) || 0;
+  let badge = null;
+  if (st.sold) {
+    const sp = parseInt(String(ad.sold_price || "").replace(/\D/g, ""), 10) || 0;
+    const days = Math.max(1, Math.ceil(((ad.sold_at ? new Date(ad.sold_at) : new Date()) - new Date(ad.created_at || Date.now())) / 86400000));
+    badge = { text: sp ? `SOTILDI: ${spNum(sp)}$` : `${days} KUNDA SOTILDI`, tone: "sold" };
+  } else if (st.drop && old > price) badge = { text: `−${spNum(old - price)}$ ARZONLADI`, tone: "drop" };
+  else if (!st.rent && badgeInfo && badgeInfo.text) badge = { text: badgeInfo.text, tone: String(badgeInfo.color).toLowerCase() === "#27ae60" ? "cheap" : "market" };
+  // Bozor shkalasi: narx bozorga nisbatan qayerda (−30% … +30%)
+  let meter = null;
+  if (look.style === "m" && !st.sold && !st.rent) {
+    try {
+      const c = await market.compareAd(ad);
+      if (c && c.ok && c.count >= 3) meter = { pos: Math.max(-1, Math.min(1, (c.diff || 0) / 30)),
+        label: c.diff <= -5 ? `Bozordan ${Math.abs(c.diff)}% arzon · ${c.count} ta o'xshash e'lon` : c.diff >= 5 ? `Bozordan ${c.diff}% qimmat · ${c.count} ta o'xshash e'lon` : `Bozor narxida · ${c.count} ta o'xshash e'lon` };
+    } catch (e) {}
+  }
+  const dec = statusDecor(st);
+  const o = {
+    title: ad.carDetails || "", year: ad.year, mileage: mileageTxt(ad), trans: ad.transmission, fuel: ad.fuel, capacity: capacityTxt(ad), hoursMode: adCat(ad) === "special",
+    price: isRentAd(ad) ? RENT.short(ad) : ad.price_uzs ? CUR.fmtUzs(ad.price_uzs, true) : `${spNum(price)}$`,
+    oldPrice: st.drop && old > price ? (ad.price_uzs ? CUR.fmtUzs(CUR.toUzs(old), true) : `${spNum(old)}$`) : null,
+    badge, region: ad.region, extra: 0, sold: dec.sold, ribbons: dec.ribbons, frame: dec.frame, channel: CHANNEL_USER, id: ad.id, meter,
+  };
+  const L = look.style === "p" ? POSTCARD2.premium : look.style === "m" ? POSTCARD2.meterCard : POSTCARD2.brandFrame;
+  const shown = L === POSTCARD2.premium ? 4 : 3;
+  o.extra = Math.max(0, buffers.length - shown);
+  const buf = await POSTCARD2.render(sharp, L, buffers, o);
+  const out = path.join(__dirname, `collage_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`);
+  await fs.promises.writeFile(out, buf);
+  return out;
+}
 // E'lon rasmi (hozirgi sozlamalar bo'yicha): rasmlar Telegram dan olinadi
 async function adPhotoUrls(ad) {
   const ids = String(ad.photoId || "").split(",").filter(Boolean);
@@ -1672,10 +1759,10 @@ function previewAdLike(a, extra = {}) {
   };
 }
 async function previewCollage(photoUrls, a, extra = {}) {
-  if (!isAutoOn("adm_preview") || postStyle() === "0") return createCollage(photoUrls);
+  if (!isAutoOn("adm_preview") || imgStyle() === "0") return createCollage(photoUrls);
   const ad = previewAdLike(a, extra);
   const badge = await getPriceBadgeForImage(ad.carDetails, ad.price, ad.year, ad).catch(() => null);
-  return createCollage(photoUrls, badge, { style: postStyle(), ad, state: {} });
+  return createCollage(photoUrls, badge, { style: imgStyle(), ad, state: {} });
 }
 async function createCollage(photoUrls, badgeInfo = null, look = null) {
   // Bitta rasm yuklanmasa ham kollaj qolganlaridan yasaladi (hammasi yuklanmasa — xato)
@@ -1685,7 +1772,7 @@ async function createCollage(photoUrls, badgeInfo = null, look = null) {
   if (failedN) console.error(`Kollaj: ${failedN} ta rasm yuklanmadi (${results.find((r) => r.status === "rejected").reason.code || "xato"}), qolganlaridan yasaldi.`);
   if (!buffers.length) throw results.find((r) => r.status === "rejected").reason;
 
-  if (look && isCardStyle(look.style) && look.ad) return createCardImage(buffers, badgeInfo, look);
+  if (look && isCardStyle(look.style) && look.ad) return ["p", "m", "b"].includes(look.style) ? createCardImage2(buffers, badgeInfo, look) : createCardImage(buffers, badgeInfo, look);
   const st = (look && look.state) || {};
   const layoutParams = [];
   const canvasWidth = 1200;
@@ -2281,7 +2368,7 @@ function channelShareLink(msgId) {
 // E'lon kanalning o'zida to'liq ko'rinadi (rasm + barcha ma'lumot) — tugmalar faqat qo'shimcha imkoniyat,
 // hech kim ilovaga o'tishga majbur emas. Ixcham, 2 qator:
 //   [ ❤️ Saqlash ] [ ➕ E'lon berish ]   ← ikkalasi ham botda ochiladi
-//   [ 📲 Telegram'da ochish ]                ← ixtiyoriy
+//   [ 📱 Ilovada ochish ]                ← ixtiyoriy
 // Admin panel → ⏰ Avto-xabarlar → «E'lon postining o'zida»: har birini yoqish/o'chirish.
 // «↗️ Ulashish» va «👤 Admin» sukut bo'yicha o'chiq (Telegram'da har bir post yonida o'zining ↪ tugmasi bor).
 // msgId — kanal xabarining ID si (ulashish havolasi uchun kerak).
@@ -2293,7 +2380,7 @@ const AD_CHANNEL_MARKUP = (adId, msgId = null) => {
   kb.row();
   const extra = [];
   if (APP_IN_CHANNEL && adDealCache.get(Number(adId)) === "rent" && isAutoOn("rent_requests")) extra.push(["🔑 Ijaraga so'rov", miniAppLink(`rq_${adId}`)]);
-  if (APP_IN_CHANNEL && isAutoOn("btn_app")) extra.push(["📲 Telegram'da ochish", miniAppLink(`ad_${adId}`)]);
+  if (APP_IN_CHANNEL && isAutoOn("btn_app")) extra.push(["📱 Ilovada ochish", miniAppLink(`ad_${adId}`)]);
   if (msgId && isAutoOn("share_btn")) extra.push(["↗️ Ulashish", channelShareLink(msgId)]);
   if (isAutoOn("btn_admin")) extra.push(["👤 Admin", "https://t.me/uzdev75"]);
   if (extra.length) { extra.forEach(([text, url]) => kb.url(text, url)); kb.row(); }
@@ -2426,7 +2513,7 @@ async function changeAdPrice({ adId, userId, newPrice }) {
   // Kanal posti: kartochkada narx rasmning o'zida; «Narxi tushdi» belgisi yoqilgan bo'lsa — rasm ham yangilanadi
   const droppedNow = (parseInt(newPrice) || 0) < (parseInt(ad.price) || 0);
   const adAfter = { ...ad, price: String(newPrice), price_uzs: newUzs, old_price: droppedNow ? (recentDrop(ad) ? ad.old_price : ad.price) : null, price_dropped_at: droppedNow ? new Date() : null };
-  const priceMedia = isCardStyle(postStyle()) || needsMedia(adAfter);
+  const priceMedia = imgCard() || needsMedia(adAfter);
 
   try {
     if (postStyle() === "0" && !priceMedia) await bot.api.editMessageCaption(CHANNEL_ID, ad.channelMsgId, { caption: newCaption, reply_markup: channelMarkup, parse_mode: "HTML" });
@@ -2896,7 +2983,7 @@ const AUTO_POSTS = [
   { key: "wm_logo", group: "post", btn: "Rasmdagi AvtoBozor belgisi", title: "🏷 Rasm pastida «AvtoBozor» belgisi va kanal manzili", when: "yangi e'lon rasmlarida" },
   { key: "price_vote", group: "post", btn: "«Narxga baho bering» qatori", title: "👇 «Narxga baho bering: 🔥 · 👍 · 🤔»", when: "yangi va tahrirlangan e'lon matnida" },
   { key: "btn_sell", group: "post", btn: "«E'lon berish» tugmasi", title: "➕ «E'lon berish» tugmasi", when: "e'lon ostida, «Saqlash» yonida" },
-  { key: "btn_app", group: "post", btn: "«Telegram'da ochish» tugmasi", title: "📲 «Telegram'da ochish» tugmasi (Mini App, hech narsa yuklab olinmaydi)", when: "2-qator, ixtiyoriy" },
+  { key: "btn_app", group: "post", btn: "«Ilovada ochish» tugmasi", title: "📱 «Ilovada ochish» tugmasi (Mini App, hech narsa yuklab olinmaydi)", when: "2-qator, ixtiyoriy" },
   { key: "share_btn", group: "post", btn: "«Ulashish» tugmasi", title: "↗️ «Ulashish» tugmasi", when: "2-qator (Telegram'da ↪ tugmasi bor)" },
   { key: "btn_admin", group: "post", btn: "«Admin» tugmasi", title: "👤 «Admin» tugmasi", when: "2-qator" },
 ];
@@ -2922,10 +3009,13 @@ function autoPostsView() {
   AUTO_PAGE_NAMES.forEach((n, i) => kb.text(`${i === autoPage ? "• " : ""}${n}`, `ap_pg:${i}`));
   kb.row();
   // 🎨 E'lon posti ko'rinishi
-  const ps = postStyle();
   if (autoPage === 1) {
-    text += `\n🎨 <b>E'lon posti ko'rinishi:</b> ${POST_STYLES[ps]}\n<i>Yangi e'lonlar shu ko'rinishda chiqadi. Kanaldagi faol e'lonlarni ham o'tkazish — «🔄 Faol e'lonlarga qo'llash».</i>\n`;
-    Object.keys(POST_STYLES).forEach((k, i) => { kb.text(`${k === ps ? "✅ " : ""}${POST_STYLES[k]}`, `ps_set:${k}`); if (i === 2) kb.row(); });
+    text += `\n🎨 <b>E'lon posti:</b> ${styleName()}\n<i>Rasm va matn alohida tanlanadi. Yangi e'lonlar shu ko'rinishda chiqadi; faol e'lonlarni ham o'tkazish — «🔄 Faol e'lonlarga qo'llash».</i>\n`;
+    const im = imgStyle(), cp = capStyle();
+    kb.text("🖼 RASM:", "noop").row();
+    Object.keys(IMG_STYLES).forEach((k, i) => { kb.text(`${k === im ? "✅ " : ""}${IMG_STYLES[k]}`, `pi_set:${k}`); if (i % 3 === 2) kb.row(); });
+    kb.row().text("📝 MATN:", "noop").row();
+    Object.keys(CAP_STYLES).forEach((k, i) => { kb.text(`${k === cp ? "✅ " : ""}${CAP_STYLES[k]}`, `pc_set:${k}`); if (i % 3 === 2) kb.row(); });
     kb.row().text("👁 Namuna", "ps_prev").text(postRestyleJob ? "⏹ To'xtatish" : "🔄 Faol e'lonlarga qo'llash", postRestyleJob ? "ps_stop" : "ps_bulk").row();
   }
   if (autoPage === 2) {
@@ -3302,11 +3392,24 @@ async function pmInputMw(ctx, next) {
 
 // 🎨 Ko'rinishni tanlash, namuna va faol e'lonlarga qo'llash
 let postRestyleJob = null, postRestyleStop = false;
+bot.callbackQuery("noop", (ctx) => ctx.answerCallbackQuery().catch(() => {})); // sarlavha tugmalari («🖼 RASM:», «📝 MATN:»)
+// Eski tugma (ps_set:0–4) — rasm va matnni birga o'rnatadi
 bot.callbackQuery(/^ps_set:([0-4])$/, async (ctx) => {
   if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {});
-  try { await setBotSetting("post:style", ctx.match[1]); }
+  const [im, cp] = LEGACY_STYLE[ctx.match[1]];
+  try { await setBotSetting("post:style", ctx.match[1]); await setBotSetting("post:img", im); await setBotSetting("post:cap", cp); }
   catch (e) { return ctx.answerCallbackQuery({ text: "Saqlab bo'lmadi, qayta urinib ko'ring.", show_alert: true }).catch(() => {}); }
-  await ctx.answerCallbackQuery({ text: `🎨 ${POST_STYLES[ctx.match[1]]} — yangi e'lonlar shu ko'rinishda chiqadi` }).catch(() => {});
+  await ctx.answerCallbackQuery({ text: `🎨 ${styleName()} — yangi e'lonlar shu ko'rinishda chiqadi` }).catch(() => {});
+  await showAutoPosts(ctx);
+});
+// 🖼 Rasm va 📝 matn — alohida
+bot.callbackQuery(/^(pi|pc)_set:([0-9a-zA-Z])$/, async (ctx) => {
+  if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {});
+  const isImg = ctx.match[1] === "pi", k = ctx.match[2];
+  if (!(isImg ? IMG_STYLES : CAP_STYLES)[k]) return ctx.answerCallbackQuery({ text: "Noma'lum uslub" }).catch(() => {});
+  try { await setBotSetting(isImg ? "post:img" : "post:cap", k); }
+  catch (e) { return ctx.answerCallbackQuery({ text: "Saqlab bo'lmadi, qayta urinib ko'ring.", show_alert: true }).catch(() => {}); }
+  await ctx.answerCallbackQuery({ text: `${isImg ? "🖼 Rasm" : "📝 Matn"}: ${(isImg ? IMG_STYLES : CAP_STYLES)[k]}` }).catch(() => {});
   await showAutoPosts(ctx);
 });
 bot.callbackQuery("ps_prev", async (ctx) => {
@@ -3318,7 +3421,7 @@ bot.callbackQuery("ps_prev", async (ctx) => {
   try {
     file = await renderAdImage(ad);
     const caption = await buildChannelCaption(ad);
-    await ctx.reply(`👁 <b>Namuna: «${POST_STYLES[postStyle()]}»</b> — oxirgi e'lon (#${ad.id}) shu ko'rinishda chiqadi. Kanalga hech narsa yuborilmadi.`, { parse_mode: "HTML" });
+    await ctx.reply(`👁 <b>Namuna: «${styleName()}»</b> — oxirgi e'lon (#${ad.id}) shu ko'rinishda chiqadi. Kanalga hech narsa yuborilmadi.`, { parse_mode: "HTML" });
     await ctx.replyWithPhoto(new InputFile(file), { caption, parse_mode: "HTML", reply_markup: AD_CHANNEL_MARKUP(ad.id, ad.channelMsgId) });
   } catch (e) {
     console.error("Namuna:", e);
@@ -3338,7 +3441,7 @@ bot.callbackQuery("ps_bulk", async (ctx) => {
   await ctx.answerCallbackQuery().catch(() => {});
   const nMedia = ads.filter(needsMedia).length;
   const minutes = Math.max(1, Math.ceil((nMedia * 3000 + (ads.length - nMedia) * CHANNEL_EDIT_DELAY_MS) / 60000));
-  const st = await ctx.reply(`⏳ <b>${ads.length} ta</b> faol e'lon «${POST_STYLES[postStyle()]}» ko'rinishiga o'tkazilmoqda (${nMedia} tasining rasmi qayta chiziladi, ~${minutes} daqiqa).\nTo'xtatish: Avto-xabarlar → ⏹`, { parse_mode: "HTML" });
+  const st = await ctx.reply(`⏳ <b>${ads.length} ta</b> faol e'lon «${styleName()}» ko'rinishiga o'tkazilmoqda (${nMedia} tasining rasmi qayta chiziladi, ~${minutes} daqiqa).\nTo'xtatish: Avto-xabarlar → ⏹`, { parse_mode: "HTML" });
   postRestyleStop = false;
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   postRestyleJob = (async () => {
@@ -3360,7 +3463,7 @@ bot.callbackQuery("ps_bulk", async (ctx) => {
       await pause(media ? 3000 : CHANNEL_EDIT_DELAY_MS);
     }
     await bot.api.sendMessage(ADMIN_ID,
-      `${postRestyleStop ? "⏹ <b>To'xtatildi.</b>" : "✅ <b>Tayyor!</b>"} ${ok} ta e'lon «${POST_STYLES[postStyle()]}» ko'rinishiga o'tkazildi.` +
+      `${postRestyleStop ? "⏹ <b>To'xtatildi.</b>" : "✅ <b>Tayyor!</b>"} ${ok} ta e'lon «${styleName()}» ko'rinishiga o'tkazildi.` +
       (failed ? `\n⚠️ ${failed} tasida bo'lmadi (kanaldan o'chirilgan bo'lishi mumkin).` : ""), { parse_mode: "HTML" }).catch(() => {});
   })().catch((e) => console.error("Ko'rinishni qo'llashda xato:", e.message)).finally(() => { postRestyleJob = null; postRestyleStop = false; });
 });
@@ -7717,7 +7820,7 @@ bot.callbackQuery(/^approve_edit:(\d+)/, async (ctx) => {
     })
   );
   const merged = { ...oldAd, ...editData, id: oldAd.id, userId: oldAd.userId, status: "active" };
-  const editBadge = isCardStyle(postStyle()) ? await getPriceBadgeForImage(merged.carDetails, merged.price, merged.year, merged).catch(() => null) : null;
+  const editBadge = imgCard() ? await getPriceBadgeForImage(merged.carDetails, merged.price, merged.year, merged).catch(() => null) : null;
   const collagePath = await createCollage(photoUrls, editBadge, lookFor(merged));
 
   let newCaption = vipHeader(oldAd) +
@@ -8933,7 +9036,7 @@ setInterval(checkVipExpiry, 10 * 60 * 1000).unref();
 setTimeout(checkVipExpiry, 60 * 1000).unref();
 
 setInterval(() => runScheduledPosts(new Date()), 60 * 1000 * 30);
-module.exports = { services, quickSell, referral, RENT, rentSvc, buildRentCaption, importer, kanal, publishApprovedAd, recentActions, BASE_TIMELINE, AUTO_POSTS, pmPublish, pmTick, pmParseWhen, postStyle, buildChannelCaption, renderAdImage, updateChannelPost, refreshChannelCaption, AD_CHANNEL_MARKUP_FN: (...a) => AD_CHANNEL_MARKUP(...a), offers, offerCounterWait, buildWeeklyReport, sendWeeklyAnalytics, CHART_POSTS, publishChartPost, charts, nudgeLowViewAds, loadBotSettings, alertMatchesAd, notifyAlertsForAd, flushNotifyQueue, deliverNotice, runScheduledPosts, addPriceVoteLine, AD_CHANNEL_MARKUP, checkVipExpiry, changeAdPrice, useFreeUp, finishSalonAppAds, downloadBuffer, createCollage, submitNewAdToAdmin }; // testlar uchun
+module.exports = { postLookSig, imgStyle, capStyle, services, quickSell, referral, RENT, rentSvc, buildRentCaption, importer, kanal, publishApprovedAd, recentActions, BASE_TIMELINE, AUTO_POSTS, pmPublish, pmTick, pmParseWhen, postStyle, buildChannelCaption, renderAdImage, updateChannelPost, refreshChannelCaption, AD_CHANNEL_MARKUP_FN: (...a) => AD_CHANNEL_MARKUP(...a), offers, offerCounterWait, buildWeeklyReport, sendWeeklyAnalytics, CHART_POSTS, publishChartPost, charts, nudgeLowViewAds, loadBotSettings, alertMatchesAd, notifyAlertsForAd, flushNotifyQueue, deliverNotice, runScheduledPosts, addPriceVoteLine, AD_CHANNEL_MARKUP, checkVipExpiry, changeAdPrice, useFreeUp, finishSalonAppAds, downloadBuffer, createCollage, submitNewAdToAdmin }; // testlar uchun
 
 // ==============================================================
 // 🧯 JAVOBSIZ TUGMALAR (eng oxirida turishi shart — boshqa handlerlardan keyin)
@@ -9162,6 +9265,8 @@ dbReady.finally(async () => {
         items: () => AUTO_POSTS.map((p) => ({ key: p.key, group: p.group, btn: p.btn, title: p.title, when: p.when, on: isAutoOn(p.key), run: !!p.run, preview: !!(p.preview || p.kprev) })),
         setOn: (k, on) => setAutoOn(k, on), setSetting: (k, v) => setBotSetting(k, v),
         styles: () => POST_STYLES, postStyle: () => postStyle(),
+        postLook: () => ({ img: imgStyle(), cap: capStyle(), imgStyles: IMG_STYLES, capStyles: CAP_STYLES, name: styleName() }),
+        setPostLook: async (kind, k) => { const M = kind === "img" ? IMG_STYLES : CAP_STYLES; if (!M[k]) return false; await setBotSetting(kind === "img" ? "post:img" : "post:cap", k); return true; },
         recentActions: () => recentActions,
         adMode: () => adMode(), adModes: AD_MODES, hasWebApp: !!WEBAPP_URL, importer, referral, CUR,
         isKanal: (k) => kanal.FEATURES.some((f) => f.key === k),

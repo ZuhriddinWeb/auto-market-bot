@@ -120,6 +120,15 @@
     return fmtNum(n) + " so'm";
   }
   // E'lon narxi: so'mda kiritilgan bo'lsa — so'm (asosiy), aks holda $
+  // 🖼 Rasm vaqtincha yuklanmasa (server 503 — tarmoq uzilishi) — 1.5 soniyadan keyin bir marta qayta so'raladi
+  document.addEventListener("error", function (e) {
+    var im = e.target;
+    if (!im || im.tagName !== "IMG" || !/\/api\/photo\//.test(im.src)) return;
+    if (im.dataset.rt) { im.dataset.rt = "2"; return; } // ikkinchi marta ham bo'lmadi — taslim
+    im.dataset.rt = "1";
+    var src = im.src;
+    setTimeout(function () { im.src = src + (src.indexOf("?") > -1 ? "&" : "?") + "r=1"; }, 1500 + Math.random() * 1000);
+  }, true);
   function adPrice(it) { if (it && it.rent && it.rent.short) return it.rent.short; return it && it.priceUzs ? fmtUzs(it.priceUzs, true) : fmtPrice(it && it.price); }
   // 🔑 Ijara
   function rentOn() { return !!(catalog && catalog.rent && catalog.rent.on); }
@@ -492,7 +501,7 @@
       });
     });
     var ph = h("div", { class: "ph" }, [
-      it.photo ? h("img", { src: it.photo, alt: it.title, loading: "lazy", decoding: "async", onerror: function () { this.remove(); } }) : null,
+      it.photo ? h("img", { src: it.photo, alt: it.title, loading: "lazy", decoding: "async", onerror: function () { if (this.dataset.rt === "2") this.remove(); } }) : null,
       it.photo ? null : h("span", { class: "ph-empty" }, [icon("camera")]),
       cardTags(it),
       isNewSince(it) ? h("span", { class: "new-dot", title: "Oxirgi kirganingizdan keyin qo'shilgan" }) : null,
@@ -3579,7 +3588,7 @@
       var mt = r.maintenance || { on: false };
       var quick = [h("div", { class: "ap-tg" }, [h("span", { text: "🛠 Texnik ishlar" }), apSwitch(mt.on, "Texnik ishlar", function (on, cb) { cb.checked = !on; toggleMaintenance(mt); })])];
       d.quick.forEach(function (q) { quick.push(h("div", { class: "ap-tg" }, [h("span", { text: q.title }), apSwitch(q.on, q.title, function (on, cb) { setFeature(q.key, on, cb, q.title); })])); });
-      quick.push(h("button", { type: "button", class: "ap-tg link", onclick: function () { replaceTo("/admin/features"); } }, [h("span", { text: "🎨 Post ko'rinishi" }), h("b", { text: (d.postStyle != null && STYLE_NAMES[d.postStyle]) || "—" })]));
+      quick.push(h("button", { type: "button", class: "ap-tg link", onclick: function () { replaceTo("/admin/features"); } }, [h("span", { text: "🎨 Post ko'rinishi" }), h("b", { text: d.postLookName ? d.postLookName.replace(/🖼 |📝 /g, "") : (d.postStyle != null && STYLE_NAMES[d.postStyle]) || "—" })]));
       grid.appendChild(apCard("Tez sozlamalar", "gear", { t: "Hammasi", go: function () { replaceTo("/admin/features"); } }, quick));
       // 🕒 So'nggi harakatlar
       var feed = d.feed.length ? d.feed.map(function (f) {
@@ -3655,18 +3664,28 @@
         ]),
       ], "w2");
     }
+    // 🎨 Post ko'rinishi: tepadagi RASM va pastdagi MATN alohida tanlanadi
+    var IMG_DESC = { "0": "Rasmlar kollaji, ustida faqat holat belgilari", k: "Rasm + oq panelda nom, narx, viloyat raqami", p: "Rasm butun kvadratda, qorong'i panel, oltin narx", m: "4 ta belgili katak va «arzon — qimmat» shkalasi", b: "Ko'k brend fon, yumaloq rasm, katta oq narx" };
+    var CAP_DESC = { "0": "Eski ro'yxat ko'rinishi", "1": "Qisqa, 2 qatorli ma'lumot", "2": "Chiziqlar bilan bo'limlarga ajratilgan", "3": "Jadval, ramkali", "4": "Jadval, nuqtali", A: "Eng qisqa, ogohlantirish yig'ilgan", B: "Bozor narx oralig'i va bahosi bilan", C: "✅ ro'yxat va sotuvchi izohi" };
     function styleCard() {
-      var cur = data.style;
-      var chips = h("div", { class: "chips" }, Object.keys(data.styles).map(function (k) {
-        return h("button", { type: "button", class: "chip" + (k === cur ? " on" : ""), text: data.styles[k], onclick: function () {
-          api("/api/admin/action", { json: { data: "ps_set:" + k } }).then(function (r) { if (r && r.ok === false) return toast(r.error || "Bajarib bo'lmadi"); data.style = k; toast("🎨 Yangi e'lonlar: " + data.styles[k]); draw(); });
-        } });
-      }));
+      var L = data.look;
+      if (!L) return h("div");
+      function picker(kind, map, cur, desc) {
+        return h("div", { class: "look-grid" }, Object.keys(map).map(function (k) {
+          return h("button", { type: "button", class: "look-opt" + (k === cur ? " on" : ""), "aria-pressed": k === cur ? "true" : "false", onclick: function () {
+            if (k === cur) return;
+            var body = {}; body[kind === "img" ? "postImg" : "postCap"] = k;
+            api("/api/admin/features", { json: body }).then(function (r) { if (!r || !r.ok) return toast((r && r.error) || "Bajarib bo'lmadi"); data.look = r.look; haptic("select"); toast("🎨 " + r.look.name); draw(); });
+          } }, [h("b", { text: map[k] }), h("small", { text: desc[k] || "" })]);
+        }));
+      }
       return apCard("E'lon posti ko'rinishi", "edit", null, [
-        h("p", { class: "help", text: "Yangi e'lonlar shu ko'rinishda chiqadi. Kanaldagi faol e'lonlarni ham o'tkazish uchun — «Faol e'lonlarga qo'llash»." }), chips,
+        h("p", { class: "help", text: "Post ikki qismdan iborat — har birini alohida tanlang. Yangi e'lonlar shu ko'rinishda chiqadi; kanaldagi faol e'lonlarni ham o'tkazish uchun — «Faol e'lonlarga qo'llash»." }),
+        h("p", { class: "look-h", text: "🖼 Tepadagi rasm" }), picker("img", L.imgStyles, L.img, IMG_DESC),
+        h("p", { class: "look-h", text: "📝 Pastdagi matn" }), picker("cap", L.capStyles, L.cap, CAP_DESC),
         h("div", { class: "ap-btns" }, [
           h("button", { type: "button", class: "btn secondary", text: "👁 Namuna", onclick: function () { go("/admin/bot?d=ps_prev&t=" + encodeURIComponent("Post ko'rinishi")); } }),
-          h("button", { type: "button", class: "btn secondary", text: "🔄 Faol e'lonlarga qo'llash", onclick: function () { confirmBox("Kanaldagi barcha faol e'lonlar «" + data.styles[cur] + "» ko'rinishiga o'tkazilsinmi? Bu bir necha daqiqa davom etadi, to'xtatish mumkin.", function () { go("/admin/bot?d=ps_bulk&t=" + encodeURIComponent("Post ko'rinishi")); }); } }),
+          h("button", { type: "button", class: "btn secondary", text: "🔄 Faol e'lonlarga qo'llash", onclick: function () { confirmBox("Kanaldagi barcha faol e'lonlar «" + L.name + "» ko'rinishiga o'tkazilsinmi? Bu bir necha daqiqa davom etadi, to'xtatish mumkin.", function () { go("/admin/bot?d=ps_bulk&t=" + encodeURIComponent("Post ko'rinishi")); }); } }),
         ]),
       ], "w2");
     }

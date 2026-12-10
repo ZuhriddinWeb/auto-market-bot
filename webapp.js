@@ -566,21 +566,78 @@ function startWebApp(deps) {
   }
 
   // ---------- Rasm proksi (bot tokeni brauzerga chiqmaydi) ----------
+  // 🖼 Rasm proksi — Telegram'ga yuk kamroq, tarmoq uzilishlariga chidamli:
+  //   • file_path keshi (getFile natijasi ~1 soat amal qiladi; faqat qisqa matnlar — RAM'ga deyarli ta'sir qilmaydi)
+  //   • bir vaqtda ko'pi bilan 4 ta yuklash (bozor ochilganda 20+ rasm birdan so'ralganda tarmoq «tiqilib» qolmasin)
+  //   • bir xil rasmga parallel so'rovlar birlashtiriladi; tarmoq xatosida 3 martagacha qayta urinish
+  //   • baribir bo'lmasa — 503 (ilova rasmni o'zi qayta so'raydi), logga daqiqasiga bitta qisqa qator
+  const filePathCache = new Map(); // fileId -> { p, t }
+  const FILEPATH_MAX = 800, FILEPATH_TTL = 50 * 60 * 1000;
+  const photoInflight = new Map();
+  let photoActive = 0; const photoQueue = [];
+  const photoSlot = () => new Promise((r) => { if (photoActive < 4) { photoActive++; r(); } else photoQueue.push(r); });
+  const photoFree = () => { const n = photoQueue.shift(); if (n) n(); else photoActive--; };
+  const isNetErr = (e) => !!e && (/Network request|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|socket hang up|fetch failed|timeout/i.test(String(e.message || "")) || (e.error_code >= 500) || e.error_code === 429);
+  async function filePathOf(fileId) {
+    const c = filePathCache.get(fileId);
+    if (c && Date.now() - c.t < FILEPATH_TTL) return c.p;
+    let last;
+    for (let i = 0; i < 3; i++) {
+      try {
+        const f = await bot.api.getFile(fileId);
+        filePathCache.set(fileId, { p: f.file_path, t: Date.now() });
+        if (filePathCache.size > FILEPATH_MAX) filePathCache.delete(filePathCache.keys().next().value);
+        return f.file_path;
+      } catch (e) {
+        last = e;
+        if (!isNetErr(e)) break;
+        await new Promise((r) => setTimeout(r, 500 * (i + 1) + Math.random() * 300));
+      }
+    }
+    throw last;
+  }
+  let photoErrN = 0, photoErrAt = 0;
+  function photoErrLog(adId, e) {
+    photoErrN++;
+    if (Date.now() - photoErrAt < 60000) return;
+    photoErrAt = Date.now();
+    console.error(`🖼 Rasm yuklanmadi (oxirgi 1 daqiqada ${photoErrN} ta, masalan #${adId}): ${String(e && e.message || e).slice(0, 120)}`);
+    photoErrN = 0;
+  }
+  async function loadPhoto(adId, idx, w) {
+    const [rows] = await db.execute("SELECT photoId FROM ads WHERE id = ?", [adId]);
+    const fileId = rows[0] ? photoList(rows[0])[idx] : null;
+    if (!fileId || !axios) return null;
+    await photoSlot();
+    try {
+      let resp;
+      try { resp = await tgGet(`https://api.telegram.org/file/bot${BOT_TOKEN}/${await filePathOf(fileId)}`); }
+      catch (e) { // fayl yo'li eskirgan bo'lishi mumkin — yangisini olib, yana bir marta
+        filePathCache.delete(fileId);
+        resp = await tgGet(`https://api.telegram.org/file/bot${BOT_TOKEN}/${await filePathOf(fileId)}`);
+      }
+      let buf = Buffer.from(resp.data);
+      if (sharp) {
+        try { buf = await sharp(buf).rotate().resize({ width: w, withoutEnlargement: true }).jpeg({ quality: 78 }).toBuffer(); } catch (e) {}
+      }
+      return buf;
+    } finally { photoFree(); }
+  }
   async function handlePhoto(req, res, adId, idx, url) {
     if (url.searchParams.get("s") !== photoSig(adId)) { res.writeHead(403); return res.end(); }
     const w = [240, 480, 1080].includes(int(url.searchParams.get("w"))) ? int(url.searchParams.get("w")) : 480;
     const key = `${adId}:${idx}:${w}`;
     let buf = photoCache.get(key);
     if (!buf) {
-      const [rows] = await db.execute("SELECT photoId FROM ads WHERE id = ?", [adId]);
-      const fileId = rows[0] ? photoList(rows[0])[idx] : null;
-      if (!fileId || !axios) { res.writeHead(404); return res.end(); }
-      const file = await bot.api.getFile(fileId);
-      const resp = await tgGet(`https://api.telegram.org/file/bot${BOT_TOKEN}/${file.file_path}`);
-      buf = Buffer.from(resp.data);
-      if (sharp) {
-        try { buf = await sharp(buf).rotate().resize({ width: w, withoutEnlargement: true }).jpeg({ quality: 78 }).toBuffer(); } catch (e) {}
+      let pr = photoInflight.get(key);
+      if (!pr) { pr = loadPhoto(adId, idx, w).finally(() => photoInflight.delete(key)); photoInflight.set(key, pr); }
+      try { buf = await pr; }
+      catch (e) {
+        photoErrLog(adId, e);
+        res.writeHead(503, { "Retry-After": "2", "Cache-Control": "no-store" });
+        return res.end();
       }
+      if (!buf) { res.writeHead(404); return res.end(); }
       photoCache.set(key, buf);
       if (photoCache.size > PHOTO_CACHE_MAX) photoCache.delete(photoCache.keys().next().value);
     }
@@ -1278,8 +1335,7 @@ function startWebApp(deps) {
       if (!buf) {
         const fid = sa.mediaType === "photo" ? sa.mediaId : sa.thumbId;
         if (!fid) { res.writeHead(404); return res.end(); }
-        const file = await bot.api.getFile(fid);
-        const resp = await tgGet(`https://api.telegram.org/file/bot${BOT_TOKEN}/${file.file_path}`);
+        const resp = await tgGet(`https://api.telegram.org/file/bot${BOT_TOKEN}/${await filePathOf(fid)}`); // keshlangan + qayta urinish
         buf = Buffer.from(resp.data);
         if (sharp) { try { buf = await sharp(buf).rotate().resize({ width: 960, withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer(); } catch (e) {} }
         salonMediaCache.set(id, buf);
@@ -1291,7 +1347,7 @@ function startWebApp(deps) {
     // Video: Telegram'dan oqim bilan (Range — iPhone'da ijro etish uchun shart). 20 MB dan katta bo'lsa Telegram bermaydi.
     if (sa.mediaType !== "video") { res.writeHead(404); return res.end(); }
     let file;
-    try { file = await bot.api.getFile(sa.mediaId); } catch (e) { res.writeHead(404); return res.end(); }
+    try { file = { file_path: await filePathOf(sa.mediaId) }; } catch (e) { res.writeHead(404); return res.end(); }
     const headers = {};
     if (req.headers.range) headers.Range = req.headers.range;
     const up = await axios.get(`https://api.telegram.org/file/bot${BOT_TOKEN}/${file.file_path}`, { responseType: "stream", timeout: 30000, headers, validateStatus: (s) => s < 400 });
@@ -1414,7 +1470,7 @@ function startWebApp(deps) {
       kpi: { activeAds, adsToday, adsYesterday, pending: Number(pc[0].c) || 0, warnAds, subs, subsWeek, income30: income30 + salonIncome30 + paidAds30, payCount30, users, usersToday, queued },
       week: { sold: soldWeek, drops: drops7, offers: offers7 },
       series, moderation: mod, timeline, quick,
-      postStyle: F ? F.postStyle() : null,
+      postStyle: F ? F.postStyle() : null, postLookName: F && F.postLook ? F.postLook().name : null,
       feed: (F ? F.recentActions() : []).slice(0, 8),
       kanal: K ? K.status() : null,
     });
@@ -1428,7 +1484,7 @@ function startWebApp(deps) {
     try { const [rs] = await db.execute("SELECT source, COUNT(*) AS c FROM ads WHERE created_at >= NOW() - INTERVAL 14 DAY GROUP BY source"); rs.forEach((r) => { if (r.source === "miniapp") adSources.app += Number(r.c); else adSources.bot += Number(r.c); }); } catch (e) {}
     const imp = F.importer ? { days: F.importer.days(), stats: await F.importer.stats().catch(() => []) } : null;
     const refInfo = F.referral ? { need: F.referral.need(), days: F.referral.days(), on: F.referral.on(), stats: await F.referral.stats() } : null;
-    sendJson(res, 200, { ok: true, refInfo, importInfo: imp, adMode: F.adMode(), adModes: F.adModes, hasWebApp: F.hasWebApp, adSources, groups: F.groups, items: F.items(), styles: F.styles(), style: F.postStyle(), kanal: F.kanal.status(), regionsList: F.kanal.REGIONS, queue: await F.kanal.queueList() });
+    sendJson(res, 200, { ok: true, refInfo, importInfo: imp, adMode: F.adMode(), adModes: F.adModes, hasWebApp: F.hasWebApp, adSources, groups: F.groups, items: F.items(), styles: F.styles(), style: F.postStyle(), look: F.postLook ? F.postLook() : null, kanal: F.kanal.status(), regionsList: F.kanal.REGIONS, queue: await F.kanal.queueList() });
   }
   async function handleAdminFeatureSet(req, res, user) {
     if (!needAdmin(res, user)) return;
@@ -1447,6 +1503,14 @@ function startWebApp(deps) {
       const r = await F.referral.setConfig({ need: b.refNeed, days: b.refDays });
       if (r.ok) logLine(user, `🖥 Admin (ilova): referal — ${r.need} ta do'st = ${r.days} kun VIP`, null, 0);
       return sendJson(res, r.ok ? 200 : 400, r);
+    }
+    if (b.postImg != null || b.postCap != null) { // 🎨 post rasmi va matni — alohida
+      if (!F.setPostLook) return sendJson(res, 400, { ok: false, error: "Mavjud emas" });
+      const ok = b.postImg != null ? await F.setPostLook("img", String(b.postImg)) : await F.setPostLook("cap", String(b.postCap));
+      if (!ok) return sendJson(res, 400, { ok: false, error: "Noma'lum uslub" });
+      const L = F.postLook();
+      logLine(user, `🖥 Admin (ilova): post ko'rinishi — ${L.name}`, null, 0);
+      return sendJson(res, 200, { ok: true, look: L });
     }
     if (b.importDays != null) {
       if (!F.importer || !(await F.importer.setDays(b.importDays))) return sendJson(res, 400, { ok: false, error: "Noto'g'ri muddat" });
@@ -1538,8 +1602,7 @@ function startWebApp(deps) {
     let buf = adminFileCache.get(key);
     if (!buf) {
       try {
-        const file = await bot.api.getFile(fid);
-        const resp = await tgGet(`https://api.telegram.org/file/bot${BOT_TOKEN}/${file.file_path}`);
+        const resp = await tgGet(`https://api.telegram.org/file/bot${BOT_TOKEN}/${await filePathOf(fid)}`); // keshlangan + qayta urinish
         buf = Buffer.from(resp.data);
         if (sharp) { try { buf = await sharp(buf).rotate().resize({ width: w, withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer(); } catch (e) {} }
         adminFileCache.set(key, buf);
