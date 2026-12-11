@@ -1629,6 +1629,21 @@
             if (S.customModel) setTimeout(function () { var i = document.getElementById("in-modelText"); if (i) i.focus(); }, 30);
           }, { collapse: 12 }),
         custom,
+        // Shu markaning boshqa toifadagi modellari (masalan Chevrolet → 🚚 Labo): bosilsa toifa o'zi almashadi
+        (function () {
+          if (!catsOn()) return null;
+          var other = b.models.filter(function (m) { return (m.category || "car") !== (S.category || "car"); });
+          if (!other.length) return null;
+          return h("div", { class: "cross-cat" }, [h("span", { class: "help", text: "Boshqa toifada:" })].concat(other.slice(0, 6).map(function (m) {
+            var c = CAT_UI[m.category || "car"] || {};
+            return h("button", { type: "button", class: "chip dashed", text: c.e + " " + m.name + " — " + c.t, onclick: function () {
+              haptic("select"); S.category = m.category || "car"; S.modelId = m.id; S.customModel = false;
+              if (catField) [].forEach.call(catField.querySelectorAll("button"), function (bt, i) { var on = ["car", "truck", "special"][i] === S.category; bt.setAttribute("aria-pressed", on ? "true" : "false"); bt.classList.toggle("on", on); });
+              renderBrandField(); renderModelField(); syncCategory(); if (refs.rentBox) renderRent(); touched();
+              toast(c.e + " " + m.name + " — «" + c.t + "» toifasiga o'tdi");
+            } });
+          })));
+        })(),
       ])));
       renderCustom();
     }

@@ -1291,7 +1291,7 @@ const adminInputTextMw = async (ctx, next) => {
       adminInput = null;
       const b = catalog.brandById(r.brand.id) || r.brand;
       await ctx.reply(r.ok ? `✅ «${b.name}» markasi qo'shildi. Endi uning modellarini qo'shing.` : `ℹ️ «${b.name}» markasi allaqachon bor.`);
-      const v = brandView(b);
+      const v = brandView(b, inp.cat || "car");
       return ctx.reply(v.text, { parse_mode: "HTML", reply_markup: v.kb });
     }
     if (inp.type === "cat_model") {
@@ -1301,13 +1301,23 @@ const adminInputTextMw = async (ctx, next) => {
       const bad = names.filter((n) => n.length < 1 || n.length > 40);
       if (!names.length || bad.length) return ctx.reply("❗️ Model nomi 1 dan 40 belgigacha bo'lsin. Qayta yozing yoki /cancel.");
       adminInput = null;
-      const added = [], had = [];
+      const added = [], had = [], cat = inp.cat || "car";
       for (const n of names.slice(0, 30)) {
-        const r = await catalog.addModel(db, b.name, n);
-        (r.created ? added : had).push(r.model.name);
+        const r = await catalog.addModel(db, b.name, n, cat);
+        if (r.created) added.push(r.model.name);
+        else { const ex = catalog.modelById(r.model.id); const ec = ex ? ex.category || "car" : cat; had.push(r.model.name + (ec !== cat ? ` (${catalog.CATEGORIES[ec].emoji} ${catalog.CATEGORIES[ec].short} toifasida — model ichidan o'zgartiring)` : "")); }
       }
-      await ctx.reply((added.length ? `✅ Qo'shildi: ${added.join(", ")}` : "") + (had.length ? `${added.length ? "\n" : ""}ℹ️ Avvaldan bor: ${had.join(", ")}` : ""));
-      const v = brandView(catalog.brandById(b.id));
+      await ctx.reply((added.length ? `✅ Qo'shildi (${catalog.CATEGORIES[cat].emoji} ${catalog.CATEGORIES[cat].short}): ${added.join(", ")}` : "") + (had.length ? `${added.length ? "\n" : ""}ℹ️ Avvaldan bor: ${had.join(", ")}` : ""));
+      const v = brandView(catalog.brandById(b.id), cat);
+      return ctx.reply(v.text, { parse_mode: "HTML", reply_markup: v.kb });
+    }
+    if (inp.type === "cat_renb" || inp.type === "cat_renm") {
+      const r = inp.type === "cat_renb" ? await catalog.renameBrand(db, inp.brandId, t) : await catalog.renameModel(db, inp.modelId, t);
+      if (!r.ok) return ctx.reply(`❗️ ${r.error} Qayta yozing yoki /cancel.`);
+      adminInput = null;
+      if (!r.same) await ctx.reply(`✅ «${r.old}» → «${inp.type === "cat_renb" ? r.brand.name : r.model.name}» deb o'zgartirildi. Bot va ilovada darhol ko'rinadi.`);
+      const b = catalog.brandById(inp.type === "cat_renb" ? inp.brandId : r.model.brandId);
+      const v = brandView(b, inp.type === "cat_renb" ? inp.cat : r.model.category);
       return ctx.reply(v.text, { parse_mode: "HTML", reply_markup: v.kb });
     }
     if (inp.type === "opt_add") {
@@ -2317,7 +2327,12 @@ function brandKeyboard(prefix, cat) {
 function modelKeyboard(prefix, brandId, cat) {
   const kb = new InlineKeyboard();
   const brand = brandId ? catalog.brandById(brandId) : null;
-  (brand ? brand.models.filter((m) => !cat || (m.category || "car") === cat) : []).forEach((m, i) => { kb.text(m.name, `${prefix}:${m.id}`); if ((i + 1) % 3 === 0) kb.row(); });
+  const all = brand ? brand.models : [];
+  const own = all.filter((m) => !cat || (m.category || "car") === cat);
+  own.forEach((m, i) => { kb.text(m.name, `${prefix}:${m.id}`); if ((i + 1) % 3 === 0) kb.row(); });
+  // Shu markaning boshqa toifadagi modellari (masalan Chevrolet → 🚚 Labo): tanlansa, toifa o'zi o'zgaradi
+  const other = cat ? all.filter((m) => (m.category || "car") !== cat) : [];
+  if (other.length) { kb.row(); other.slice(0, 6).forEach((m, i) => { kb.text(`${catalog.CATEGORIES[m.category || "car"].emoji} ${m.name}`, `${prefix}:${m.id}`); if ((i + 1) % 3 === 0) kb.row(); }); }
   return kb;
 }
 
@@ -3785,12 +3800,18 @@ function catalogHomeView() {
   const c = catalog.get();
   const models = c.brands.reduce((n, b) => n + b.models.length, 0);
   const O = catalog.AD_OPTIONS;
-  let text = `🚗 <b>KATALOG VA VARIANTLAR</b>\n\n🏷 Markalar: <b>${c.brands.length}</b> · Modellar: <b>${models}</b>\n\n`;
+  let text = `🚗 <b>KATALOG VA VARIANTLAR</b>\n\n🏷 Jami: <b>${c.brands.length}</b> marka · <b>${models}</b> model\n`;
+  const kb = new InlineKeyboard();
+  // 🗂 Toifalar bo'yicha: yengil / yuk / maxsus — har birining markalari va modellari alohida
+  for (const [ck, cv] of Object.entries(catalog.CATEGORIES)) {
+    const bs = catalog.brandsFor(ck), mn = bs.reduce((n, b) => n + b.models.length, 0);
+    text += `${cv.emoji} ${cv.name}: <b>${bs.length}</b> marka · <b>${mn}</b> model\n`;
+    kb.text(`${cv.emoji} ${cv.name} (${mn})`, `cat_brands:${ck}:0`).row();
+  }
+  text += "\n";
   for (const [k, title] of Object.entries(catalog.EDITABLE_OPTIONS)) text += `${title}: ${O[k].map(escapeHtml).join(", ")}\n`;
   text += "\n<i>O'zgarishlar bot va ilovadagi e'lon formasida, qidiruv filtrlarida darhol ko'rinadi.</i>";
-  const kb = new InlineKeyboard()
-    .text("🏷 Markalar va modellar", "cat_brands:0").row()
-    .text("➕ Yangi marka", "cat_addbrand").row();
+  kb.text("➕ Yangi marka", "cat_addbrand:car").row();
   const keys = Object.keys(catalog.EDITABLE_OPTIONS);
   keys.forEach((k, i) => { kb.text(catalog.EDITABLE_OPTIONS[k], `opt_k:${k}`); if (i % 2 === 1) kb.row(); });
   if (keys.length % 2) kb.row();
@@ -3798,26 +3819,46 @@ function catalogHomeView() {
   return { text, kb };
 }
 const CAT_PAGE = 30;
-function brandsView(page) {
-  const brands = catalog.get().brands;
+const CATK = (c) => (catalog.CATEGORIES[c] ? c : "car");
+// Toifa tablari: 🚗 Yengil · 🚚 Yuk · 🚜 Maxsus
+function catTabs(kb, cur, cbFor) { Object.entries(catalog.CATEGORIES).forEach(([ck, cv]) => kb.text(`${ck === cur ? "• " : ""}${cv.emoji} ${cv.short}`, cbFor(ck))); kb.row(); }
+function brandsView(page, cat = "car") {
+  cat = CATK(cat);
+  const cv = catalog.CATEGORIES[cat];
+  const inCat = catalog.brandsFor(cat);
+  const empty = catalog.get().brands.filter((b) => !b.models.length); // hali modeli yo'q markalar — har bir toifada ko'rinadi
+  const brands = [...inCat, ...empty.map((b) => ({ id: b.id, name: b.name, models: [] }))];
   const pages = Math.max(1, Math.ceil(brands.length / CAT_PAGE));
   page = Math.min(Math.max(0, page), pages - 1);
   const kb = new InlineKeyboard();
-  brands.slice(page * CAT_PAGE, (page + 1) * CAT_PAGE).forEach((b, i) => { kb.text(`${b.name} (${b.models.length})`, `cat_b:${b.id}`); if (i % 3 === 2) kb.row(); });
+  catTabs(kb, cat, (ck) => `cat_brands:${ck}:0`);
+  brands.slice(page * CAT_PAGE, (page + 1) * CAT_PAGE).forEach((b, i) => { kb.text(`${b.name} (${b.models.length})`, `cat_b:${b.id}:${cat}`); if (i % 3 === 2) kb.row(); });
   kb.row();
-  if (pages > 1) { if (page > 0) kb.text("⬅️", `cat_brands:${page - 1}`); kb.text(`${page + 1}/${pages}`, "ignore"); if (page < pages - 1) kb.text("➡️", `cat_brands:${page + 1}`); kb.row(); }
-  kb.text("➕ Yangi marka", "cat_addbrand").row().text("🔙 Orqaga", "admin_catalog");
-  return { text: "🏷 <b>MARKALAR</b>\n\nMarkani tanlang — uning modellari chiqadi, yangi model qo'shishingiz mumkin.", kb };
+  if (pages > 1) { if (page > 0) kb.text("⬅️", `cat_brands:${cat}:${page - 1}`); kb.text(`${page + 1}/${pages}`, "ignore"); if (page < pages - 1) kb.text("➡️", `cat_brands:${cat}:${page + 1}`); kb.row(); }
+  kb.text(`➕ Yangi marka (${cv.short})`, `cat_addbrand:${cat}`).row().text("🔙 Orqaga", "admin_catalog");
+  const mn = inCat.reduce((n, b) => n + b.models.length, 0);
+  return { text: `${cv.emoji} <b>${cv.name.toUpperCase()} — MARKALAR</b>\n${inCat.length} marka · ${mn} model\n\nMarkani tanlang — shu toifadagi modellari chiqadi: qo'shish, nomini o'zgartirish, toifasini almashtirish.`, kb };
 }
-function brandView(b) {
-  let text = `🏷 <b>${escapeHtml(b.name)}</b> — ${b.models.length} ta model\n\n`;
-  text += b.models.length ? b.models.map((m) => escapeHtml(m.name)).join(", ") : "<i>Hali model yo'q.</i>";
-  text += "\n\nModelni bossangiz — tafsiloti va o'chirish. Bir nechta modelni vergul bilan birga qo'shish mumkin.";
-  const kb = new InlineKeyboard().text("➕ Model qo'shish", `cat_addmodel:${b.id}`).row();
-  b.models.slice(0, 60).forEach((m, i) => { kb.text(m.name, `cat_m:${m.id}`); if (i % 3 === 2) kb.row(); });
+function brandView(b, cat) {
+  cat = CATK(cat || (b.models[0] && b.models[0].category) || "car");
+  const cv = catalog.CATEGORIES[cat];
+  const own = b.models.filter((m) => (m.category || "car") === cat);
+  const other = b.models.filter((m) => (m.category || "car") !== cat);
+  let text = `🏷 <b>${escapeHtml(b.name)}</b> · ${cv.emoji} ${cv.name}: <b>${own.length}</b> ta model\n\n`;
+  text += own.length ? own.map((m) => escapeHtml(m.name)).join(", ") : "<i>Bu toifada hali model yo'q.</i>";
+  if (other.length) {
+    text += "\n\n<b>Boshqa toifalarda:</b>";
+    for (const [ck, c2] of Object.entries(catalog.CATEGORIES)) { const l = other.filter((m) => (m.category || "car") === ck); if (l.length) text += `\n${c2.emoji} ${c2.short} (${l.length}): ${l.map((m) => escapeHtml(m.name)).join(", ")}`; }
+  }
+  text += "\n\nModelni bossangiz — nomini o'zgartirish, toifasini almashtirish, o'chirish. Bir nechta modelni vergul bilan birga qo'shish mumkin.";
+  const kb = new InlineKeyboard();
+  catTabs(kb, cat, (ck) => `cat_b:${b.id}:${ck}`);
+  kb.text(`➕ Model qo'shish (${cv.emoji} ${cv.short})`, `cat_addmodel:${b.id}:${cat}`).row();
+  own.slice(0, 60).forEach((m, i) => { kb.text(m.name, `cat_m:${m.id}`); if (i % 3 === 2) kb.row(); });
   kb.row();
+  kb.text("✏️ Marka nomini o'zgartirish", `cat_renb:${b.id}:${cat}`).row();
   if (!b.models.length) kb.text("🗑 Markani o'chirish", `cat_delb:${b.id}`).row();
-  kb.text("🔙 Markalar", "cat_brands:0");
+  kb.text(`🔙 ${cv.short} markalar`, `cat_brands:${cat}:0`);
   return { text, kb };
 }
 function optionsView(kind) {
@@ -3838,27 +3879,54 @@ bot.callbackQuery("admin_catalog", adminOnly(async (ctx) => {
   await ctx.answerCallbackQuery().catch(() => {});
   await editOrReply(ctx, catalogHomeView());
 }));
-bot.callbackQuery(/^cat_brands:(\d+)$/, adminOnly(async (ctx) => {
+bot.callbackQuery(/^cat_brands:(?:(car|truck|special):)?(\d+)$/, adminOnly(async (ctx) => {
   await ctx.answerCallbackQuery().catch(() => {});
-  await editOrReply(ctx, brandsView(Number(ctx.match[1])));
+  await editOrReply(ctx, brandsView(Number(ctx.match[2]), ctx.match[1] || "car"));
 }));
-bot.callbackQuery(/^cat_b:(\d+)$/, adminOnly(async (ctx) => {
+bot.callbackQuery(/^cat_b:(\d+)(?::(car|truck|special))?$/, adminOnly(async (ctx) => {
   const b = catalog.brandById(ctx.match[1]);
   if (!b) return ctx.answerCallbackQuery({ text: "Marka topilmadi.", show_alert: true }).catch(() => {});
   await ctx.answerCallbackQuery().catch(() => {});
-  await editOrReply(ctx, brandView(b));
+  await editOrReply(ctx, brandView(b, ctx.match[2]));
+}));
+// ✏️ Nomini o'zgartirish
+bot.callbackQuery(/^cat_renb:(\d+):(car|truck|special)$/, adminOnly(async (ctx) => {
+  const b = catalog.brandById(ctx.match[1]);
+  if (!b) return ctx.answerCallbackQuery({ text: "Marka topilmadi.", show_alert: true }).catch(() => {});
+  adminPriceEdit = null; adminInput = { type: "cat_renb", brandId: b.id, cat: ctx.match[2] };
+  await ctx.answerCallbackQuery().catch(() => {});
+  await ctx.reply(`✏️ <b>${escapeHtml(b.name)}</b> — yangi nomini yozing.\n<i>Eski nom bilan berilgan e'lonlar va qidiruvlar ham topilaveradi.</i>\nBekor qilish: /cancel`, { parse_mode: "HTML" });
+}));
+bot.callbackQuery(/^cat_renm:(\d+)$/, adminOnly(async (ctx) => {
+  const m = catalog.modelById(ctx.match[1]);
+  if (!m) return ctx.answerCallbackQuery({ text: "Model topilmadi.", show_alert: true }).catch(() => {});
+  adminPriceEdit = null; adminInput = { type: "cat_renm", modelId: m.id };
+  await ctx.answerCallbackQuery().catch(() => {});
+  await ctx.reply(`✏️ <b>${escapeHtml(m.brandName)} ${escapeHtml(m.name)}</b> — yangi model nomini yozing.\n<i>Eski nom bilan berilgan e'lonlar va qidiruvlar ham topilaveradi.</i>\nBekor qilish: /cancel`, { parse_mode: "HTML" });
 }));
 bot.callbackQuery(/^cat_m:(\d+)$/, adminOnly(async (ctx) => {
   const m = catalog.modelById(ctx.match[1]);
   if (!m) return ctx.answerCallbackQuery({ text: "Model topilmadi.", show_alert: true }).catch(() => {});
   await ctx.answerCallbackQuery().catch(() => {});
   const used = await catalog.usageCount(db, "model_id", m.id).catch(() => 0);
-  const text = `🚗 <b>${escapeHtml(m.brandName)} ${escapeHtml(m.name)}</b>\n\n📋 Ishlatilgan: <b>${used}</b> ta e'lon / obuna` +
-    (used ? "\n<i>E'lonlarda ishlatilgan model o'chirilmaydi.</i>" : "");
+  const mc = m.category || "car";
+  const text = `${catalog.CATEGORIES[mc].emoji} <b>${escapeHtml(m.brandName)} ${escapeHtml(m.name)}</b>\n🗂 Toifa: <b>${catalog.CATEGORIES[mc].name}</b>\n\n📋 Ishlatilgan: <b>${used}</b> ta e'lon / obuna` +
+    (used ? "\n<i>E'lonlarda ishlatilgan model o'chirilmaydi.</i>" : "") + "\n\n<i>Toifani o'zgartirsangiz, shu modeldagi e'lonlar ham bozorda o'sha bo'limga o'tadi.</i>";
   const kb = new InlineKeyboard();
+  Object.entries(catalog.CATEGORIES).forEach(([ck, cv]) => kb.text(`${ck === mc ? "✅ " : ""}${cv.emoji} ${cv.short}`, `cat_mc:${m.id}:${ck}`));
+  kb.row();
+  kb.text("✏️ Nomini o'zgartirish", `cat_renm:${m.id}`).row();
   if (!used) kb.text("🗑 Modelni o'chirish", `cat_delm:${m.id}`).row();
-  kb.text(`🔙 ${m.brandName}`, `cat_b:${m.brandId}`);
+  kb.text(`🔙 ${m.brandName}`, `cat_b:${m.brandId}:${mc}`);
   await editOrReply(ctx, { text, kb });
+}));
+// 🗂 Model toifasini o'zgartirish (masalan Labo: yengil ↔ yuk)
+bot.callbackQuery(/^cat_mc:(\d+):(car|truck|special)$/, adminOnly(async (ctx) => {
+  const r = await catalog.setModelCategory(db, Number(ctx.match[1]), ctx.match[2]);
+  if (!r.ok) return ctx.answerCallbackQuery({ text: r.error, show_alert: true }).catch(() => {});
+  await ctx.answerCallbackQuery({ text: `✅ ${catalog.CATEGORIES[ctx.match[2]].short} toifasiga o'tdi${r.moved ? ` (${r.moved} ta e'lon ham)` : ""}` }).catch(() => {});
+  const m = catalog.modelById(ctx.match[1]); const b = m ? catalog.brandById(m.brandId) : null;
+  await editOrReply(ctx, b ? brandView(b, ctx.match[2]) : brandsView(0, ctx.match[2]));
 }));
 bot.callbackQuery(/^cat_delm:(\d+)$/, adminOnly(async (ctx) => {
   const m = catalog.modelById(ctx.match[1]);
@@ -3866,7 +3934,7 @@ bot.callbackQuery(/^cat_delm:(\d+)$/, adminOnly(async (ctx) => {
   if (!r.ok) return ctx.answerCallbackQuery({ text: r.error, show_alert: true }).catch(() => {});
   await ctx.answerCallbackQuery({ text: `🗑 ${m.name} o'chirildi` }).catch(() => {});
   const b = catalog.brandById(m.brandId);
-  await editOrReply(ctx, b ? brandView(b) : brandsView(0));
+  await editOrReply(ctx, b ? brandView(b, m.category) : brandsView(0, m.category));
 }));
 bot.callbackQuery(/^cat_delb:(\d+)$/, adminOnly(async (ctx) => {
   const r = await catalog.removeBrand(db, ctx.match[1]);
@@ -3874,17 +3942,21 @@ bot.callbackQuery(/^cat_delb:(\d+)$/, adminOnly(async (ctx) => {
   await ctx.answerCallbackQuery({ text: `🗑 ${r.brand.name} o'chirildi` }).catch(() => {});
   await editOrReply(ctx, brandsView(0));
 }));
-bot.callbackQuery("cat_addbrand", adminOnly(async (ctx) => {
-  adminPriceEdit = null; adminInput = { type: "cat_brand" };
+bot.callbackQuery(/^cat_addbrand(?::(car|truck|special))?$/, adminOnly(async (ctx) => {
+  const cat = ctx.match[1] || "car", cv = catalog.CATEGORIES[cat];
+  adminPriceEdit = null; adminInput = { type: "cat_brand", cat };
   await ctx.answerCallbackQuery().catch(() => {});
-  await ctx.reply("➕ <b>Yangi marka</b>\n\nMarka nomini yozing, masalan: <code>Changan</code>\nBekor qilish: /cancel", { parse_mode: "HTML" });
+  const ex = { car: "Changan", truck: "Sinotruk", special: "Liugong" }[cat];
+  await ctx.reply(`➕ <b>Yangi marka</b> · ${cv.emoji} ${cv.name}\n\nMarka nomini yozing, masalan: <code>${ex}</code>\n<i>Keyin uning ${cv.short.toLowerCase()} modellarini qo'shasiz. Bitta marka bir nechta toifada bo'lishi mumkin (masalan Hyundai: yengil, yuk, maxsus).</i>\nBekor qilish: /cancel`, { parse_mode: "HTML" });
 }));
-bot.callbackQuery(/^cat_addmodel:(\d+)$/, adminOnly(async (ctx) => {
+bot.callbackQuery(/^cat_addmodel:(\d+)(?::(car|truck|special))?$/, adminOnly(async (ctx) => {
   const b = catalog.brandById(ctx.match[1]);
   if (!b) return ctx.answerCallbackQuery({ text: "Marka topilmadi.", show_alert: true }).catch(() => {});
-  adminPriceEdit = null; adminInput = { type: "cat_model", brandId: b.id };
+  const cat = ctx.match[2] || "car", cv = catalog.CATEGORIES[cat];
+  adminPriceEdit = null; adminInput = { type: "cat_model", brandId: b.id, cat };
   await ctx.answerCallbackQuery().catch(() => {});
-  await ctx.reply(`➕ <b>${escapeHtml(b.name)}</b> — yangi model\n\nModel nomini yozing. Bir nechtasini vergul bilan: <code>CS35 Plus, CS55, UNI-K</code>\nBekor qilish: /cancel`, { parse_mode: "HTML" });
+  const ex = { car: "CS35 Plus, CS55, UNI-K", truck: "NPR 75, NQR 90", special: "3CX, 4CX" }[cat];
+  await ctx.reply(`➕ <b>${escapeHtml(b.name)}</b> — yangi model · ${cv.emoji} ${cv.name}\n\nModel nomini yozing. Bir nechtasini vergul bilan: <code>${ex}</code>\nBekor qilish: /cancel`, { parse_mode: "HTML" });
 }));
 bot.callbackQuery(/^opt_k:(\w+)$/, adminOnly(async (ctx) => {
   if (!catalog.EDITABLE_OPTIONS[ctx.match[1]]) return ctx.answerCallbackQuery().catch(() => {});
@@ -9335,6 +9407,9 @@ const adminAwaiting = () => !!(adminPriceEdit || adminInput);
 dbReady.finally(async () => {
   // 🔑 Ijara e'lonlari ro'yxati (kanal tugmalari to'g'ri chiqishi uchun — qayta ishga tushganda ham)
   db.execute("SELECT id FROM ads WHERE deal_type = 'rent' AND status IN ('active', 'queued', 'pending')").then(([rows]) => rows.forEach((r) => adDealCache.set(Number(r.id), "rent"))).catch(() => {});
+  // 🗂 Eski e'lonlar toifasi modelga moslanadi (masalan Labo yuk toifasiga o'tganidan oldin berilgan e'lonlar)
+  db.execute("UPDATE ads a JOIN car_models m ON m.id = a.model_id SET a.category = m.category WHERE m.category IN ('truck', 'special') AND COALESCE(a.category, 'car') = 'car'")
+    .then(([r]) => { if (r && r.affectedRows) console.log(`🗂 ${r.affectedRows} ta e'lon toifasi modelga moslandi`); }).catch(() => {});
   referral.ensure(); // 🎁 referrals jadvali
   rentSvc.ensureCal(); // 📅 ijara kalendari
   services.ensure(); // 🛠 xizmatlar katalogi

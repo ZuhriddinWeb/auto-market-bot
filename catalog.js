@@ -133,6 +133,9 @@ async function ensureSchema(db) {
   `);
 
   const alters = [
+    // ✏️ Admin nomini o'zgartirsa — asl (katalogdagi) nom shu yerda saqlanadi, bot qayta ishga tushganda dublikat qo'shilmaydi
+    "ALTER TABLE car_brands ADD COLUMN orig_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE car_models ADD COLUMN orig_name VARCHAR(100) DEFAULT NULL",
     "ALTER TABLE ads ADD COLUMN brand_id INT DEFAULT NULL",
     "ALTER TABLE ads ADD COLUMN model_id INT DEFAULT NULL",
     "ALTER TABLE ads ADD COLUMN source VARCHAR(20) DEFAULT 'bot'",
@@ -149,9 +152,12 @@ async function ensureSchema(db) {
 }
 
 // Asosiy ro'yxatdagi bazada yo'q marka/modellarni qo'shadi
+// Qatorlarni olish (orig_name ustuni hali bo'lmasa ham ishlaydi)
+async function rowsWithOrig(db, sql, sqlNoOrig) { try { const [r] = await db.execute(sql); return r; } catch (e) { const [r] = await db.execute(sqlNoOrig); return r; } }
 async function seedFromMaster(db) {
-  const [brandRows] = await db.execute("SELECT id, name, aliases, sort_order FROM car_brands");
+  const brandRows = await rowsWithOrig(db, "SELECT id, name, aliases, sort_order, orig_name FROM car_brands", "SELECT id, name, aliases, sort_order FROM car_brands");
   const brandByNorm = new Map(brandRows.map(b => [norm(b.name), b]));
+  brandRows.forEach((b) => { if (b.orig_name && !brandByNorm.has(norm(b.orig_name))) brandByNorm.set(norm(b.orig_name), b); });
 
   for (let i = 0; i < MASTER_CATALOG.length; i++) {
     const item = MASTER_CATALOG[i];
@@ -167,9 +173,10 @@ async function seedFromMaster(db) {
     item._id = row.id;
   }
 
-  const [modelRows] = await db.execute("SELECT id, brand_id, name, aliases, sort_order FROM car_models");
+  const modelRows = await rowsWithOrig(db, "SELECT id, brand_id, name, aliases, sort_order, orig_name FROM car_models", "SELECT id, brand_id, name, aliases, sort_order FROM car_models");
   const modelKey = (brandId, name) => `${brandId}:${norm(name)}`;
   const modelByKey = new Map(modelRows.map(m => [modelKey(m.brand_id, m.name), m]));
+  modelRows.forEach((m) => { if (m.orig_name && !modelByKey.has(modelKey(m.brand_id, m.orig_name))) modelByKey.set(modelKey(m.brand_id, m.orig_name), m); });
 
   for (const item of MASTER_CATALOG) {
     for (let j = 0; j < item.models.length; j++) {
@@ -188,13 +195,18 @@ async function seedFromMaster(db) {
 
 // 🚚 / 🚜 Yuk va maxsus texnika: yo'q marka/modellarni qo'shadi, mavjud modelga toifa beradi (hech narsani o'chirmaydi)
 async function seedExtra(db) {
-  const [brandRows] = await db.execute("SELECT id, name FROM car_brands");
+  const brandRows = await rowsWithOrig(db, "SELECT id, name, orig_name FROM car_brands", "SELECT id, name FROM car_brands");
   const byNorm = new Map(brandRows.map((b) => [norm(b.name), b]));
+  brandRows.forEach((b) => { if (b.orig_name && !byNorm.has(norm(b.orig_name))) byNorm.set(norm(b.orig_name), b); });
   const [[mx]] = await db.execute("SELECT COALESCE(MAX(sort_order), 0) AS mx FROM car_brands").catch(() => [[{ mx: 100 }]]);
   let order = Math.max(Number(mx && mx.mx) || 0, 100);
-  const [modelRows] = await db.execute("SELECT id, brand_id, name, category FROM car_models");
+  const modelRows = await rowsWithOrig(db, "SELECT id, brand_id, name, category, orig_name FROM car_models", "SELECT id, brand_id, name, category FROM car_models");
+  // Mavjud modelning toifasi (masalan Labo → yuk) faqat BIR MARTA o'rnatiladi — keyin admin o'zgartirsa, qayta yozilmaydi
+  let catDone = false;
+  try { const [[r]] = await db.execute("SELECT value FROM bot_settings WHERE name = 'catalog:extra_cat_done'"); catDone = !!(r && r.value); } catch (e) {}
   const mKey = (bid, n) => `${bid}:${norm(n)}`;
   const byKey = new Map(modelRows.map((m) => [mKey(m.brand_id, m.name), m]));
+  modelRows.forEach((m) => { if (m.orig_name && !byKey.has(mKey(m.brand_id, m.orig_name))) byKey.set(mKey(m.brand_id, m.orig_name), m); });
   for (const item of EXTRA_CATALOG) {
     let b = byNorm.get(norm(item.brand));
     if (!b) {
@@ -207,21 +219,55 @@ async function seedExtra(db) {
       if (!ex) {
         const [res] = await db.execute("INSERT INTO car_models (brand_id, name, aliases, sort_order, category) VALUES (?, ?, ?, ?, ?)", [b.id, def.name, (def.aliases || []).join("|") || null, 500 + j, item.cat]);
         byKey.set(mKey(b.id, def.name), { id: res.insertId, category: item.cat });
-      } else if ((ex.category || "car") !== item.cat) {
+      } else if (!catDone && (ex.category || "car") !== item.cat) {
         await db.execute("UPDATE car_models SET category = ? WHERE id = ?", [item.cat, ex.id]);
       }
     }
   }
+  if (!catDone) await db.execute("INSERT INTO bot_settings (name, value) VALUES ('catalog:extra_cat_done', '1') ON DUPLICATE KEY UPDATE value = '1'").catch(() => {});
+}
+// ✏️ Admin: marka / model nomini o'zgartirish (asl nom orig_name da saqlanadi)
+async function renameBrand(db, id, newName) {
+  const b = brandById(id); if (!b) return { ok: false, error: "Marka topilmadi." };
+  newName = cleanOptionValue(newName);
+  if (newName.length < 2 || newName.length > 40) return { ok: false, error: "Marka nomi 2 dan 40 belgigacha bo'lsin." };
+  if (norm(newName) === norm(b.name)) return { ok: true, brand: b, same: true };
+  if (cache.brands.some(x => x.id !== b.id && norm(x.name) === norm(newName))) return { ok: false, error: "Bunday nomli marka allaqachon bor." };
+  try { await db.execute("UPDATE car_brands SET orig_name = COALESCE(orig_name, name), name = ? WHERE id = ?", [newName, b.id]); }
+  catch (e) { await db.execute("UPDATE car_brands SET name = ? WHERE id = ?", [newName, b.id]); }
+  await reload(db);
+  return { ok: true, brand: brandById(b.id), old: b.name };
+}
+async function renameModel(db, id, newName) {
+  const m = modelById(id); if (!m) return { ok: false, error: "Model topilmadi." };
+  newName = String(newName || "").replace(/[<>|]/g, "").replace(/\s+/g, " ").trim();
+  if (newName.length < 1 || newName.length > 40) return { ok: false, error: "Model nomi 1 dan 40 belgigacha bo'lsin." };
+  if (norm(newName) === norm(m.name)) return { ok: true, model: m, same: true };
+  const b = brandById(m.brandId);
+  if (b && b.models.some(x => x.id !== m.id && norm(x.name) === norm(newName))) return { ok: false, error: "Bu markada shunday model allaqachon bor." };
+  try { await db.execute("UPDATE car_models SET orig_name = COALESCE(orig_name, name), name = ? WHERE id = ?", [newName, m.id]); }
+  catch (e) { await db.execute("UPDATE car_models SET name = ? WHERE id = ?", [newName, m.id]); }
+  await reload(db);
+  return { ok: true, model: modelById(m.id), old: m.name };
+}
+// Admin: model toifasini o'zgartirish (yengil / yuk / maxsus) — shu modeldagi e'lonlar ham ko'chadi
+async function setModelCategory(db, id, cat) {
+  if (!CATEGORIES[cat]) return { ok: false, error: "Noma'lum toifa" };
+  const m = modelById(id); if (!m) return { ok: false, error: "Model topilmadi" };
+  await db.execute("UPDATE car_models SET category = ? WHERE id = ?", [cat, id]);
+  const [r] = await db.execute("UPDATE ads SET category = ? WHERE model_id = ?", [cat, id]).catch(() => [{ affectedRows: 0 }]);
+  await reload(db);
+  return { ok: true, moved: r.affectedRows || 0 };
 }
 
 // Bazadan xotiraga yuklaydi
 async function reload(db) {
-  const [brandRows] = await db.execute("SELECT id, name, aliases FROM car_brands ORDER BY sort_order, name");
+  const brandRows = await rowsWithOrig(db, "SELECT id, name, aliases, orig_name FROM car_brands ORDER BY sort_order, name", "SELECT id, name, aliases FROM car_brands ORDER BY sort_order, name");
   let modelRows;
-  try { [modelRows] = await db.execute("SELECT id, brand_id, name, aliases, category FROM car_models ORDER BY sort_order, name"); }
-  catch (e) { [modelRows] = await db.execute("SELECT id, brand_id, name, aliases FROM car_models ORDER BY sort_order, name"); }
+  try { [modelRows] = await db.execute("SELECT id, brand_id, name, aliases, category, orig_name FROM car_models ORDER BY sort_order, name"); }
+  catch (e) { try { [modelRows] = await db.execute("SELECT id, brand_id, name, aliases, category FROM car_models ORDER BY sort_order, name"); } catch (e2) { [modelRows] = await db.execute("SELECT id, brand_id, name, aliases FROM car_models ORDER BY sort_order, name"); } }
 
-  const brands = brandRows.map(b => ({ id: b.id, name: b.name, aliases: splitAliases(b.aliases), models: [] }));
+  const brands = brandRows.map(b => ({ id: b.id, name: b.name, aliases: splitAliases(b.aliases), origName: b.orig_name || null, models: [] }));
   const nextBrandsById = new Map(brands.map(b => [b.id, b]));
   const nextModelsById = new Map();
   const nextAllModels = [];
@@ -230,16 +276,16 @@ async function reload(db) {
     const brand = nextBrandsById.get(m.brand_id);
     if (!brand) continue;
     const category = CATEGORIES[m.category] ? m.category : "car";
-    const model = { id: m.id, name: m.name, brandId: brand.id, brandName: brand.name, category };
+    const model = { id: m.id, name: m.name, brandId: brand.id, brandName: brand.name, category, origName: m.orig_name || null };
     brand.models.push({ id: m.id, name: m.name, category });
     nextModelsById.set(m.id, model);
-    const keys = [m.name, ...splitAliases(m.aliases)].map(norm).filter(Boolean);
+    const keys = [m.name, m.orig_name, ...splitAliases(m.aliases)].map(norm).filter(Boolean);
     nextAllModels.push({ ...model, keys });
   }
 
   const matchers = [];
   for (const b of brands) {
-    for (const key of [b.name, ...b.aliases].map(norm).filter(Boolean)) matchers.push({ key, brandIds: [b.id] });
+    for (const key of [b.name, b.origName, ...b.aliases].map(norm).filter(Boolean)) matchers.push({ key, brandIds: [b.id] });
   }
   for (const [legacy, names] of Object.entries(LEGACY_BRAND_GROUPS)) {
     const ids = names.map(n => brands.find(b => norm(b.name) === norm(n))?.id).filter(Boolean);
@@ -398,8 +444,9 @@ async function removeModel(db, modelId) {
   if (!m) return { ok: false, error: "Model topilmadi." };
   const used = await usageCount(db, "model_id", m.id);
   if (used) return { ok: false, error: `Bu model ${used} ta e'lon yoki obunada ishlatilgan — o'chirib bo'lmaydi.` };
-  if (MASTER_CATALOG.some(b => norm(b.brand) === norm(m.brandName) && b.models.some(x => norm(typeof x === "string" ? x : x.name) === norm(m.name))))
-    return { ok: false, error: "Bu model asosiy ro'yxatda — bot qayta ishga tushganda yana qo'shiladi. Uni o'chirmang." };
+  const names = [m.name, m.origName].filter(Boolean).map(norm), bnames = [m.brandName, (brandById(m.brandId) || {}).origName].filter(Boolean).map(norm);
+  if ([...MASTER_CATALOG, ...EXTRA_CATALOG].some(b => bnames.includes(norm(b.brand)) && b.models.some(x => names.includes(norm(typeof x === "string" ? x : x.name)))))
+    return { ok: false, error: "Bu model asosiy ro'yxatda — bot qayta ishga tushganda yana qo'shiladi. O'chirish o'rniga nomini yoki toifasini o'zgartiring." };
   await db.execute("DELETE FROM car_models WHERE id = ?", [m.id]);
   await reload(db);
   return { ok: true, model: m };
@@ -408,7 +455,7 @@ async function removeBrand(db, brandId) {
   const b = brandById(brandId);
   if (!b) return { ok: false, error: "Marka topilmadi." };
   if (b.models.length) return { ok: false, error: "Avval markaning barcha modellarini o'chiring." };
-  if (MASTER_CATALOG.some(x => norm(x.brand) === norm(b.name))) return { ok: false, error: "Bu marka asosiy ro'yxatda — uni o'chirib bo'lmaydi." };
+  if ([...MASTER_CATALOG, ...EXTRA_CATALOG].some(x => [b.name, b.origName].filter(Boolean).map(norm).includes(norm(x.brand)))) return { ok: false, error: "Bu marka asosiy ro'yxatda — uni o'chirib bo'lmaydi." };
   const used = await usageCount(db, "brand_id", b.id);
   if (used) return { ok: false, error: `Bu marka ${used} ta e'londa ishlatilgan — o'chirib bo'lmaydi.` };
   await db.execute("DELETE FROM car_brands WHERE id = ?", [b.id]);
@@ -495,5 +542,5 @@ module.exports = {
   addBrand, removeBrand, removeModel, usageCount, loadOptions, addOption, removeOption, EDITABLE_OPTIONS,
   get, brandById, modelById, findBrand, findModel,
   matchCarDetails, carName, modelFilter, norm,
-  AD_OPTIONS, MASTER_CATALOG, CATEGORIES, EXTRA_CATALOG, brandsFor, modelsOf, categoryOfModel,
+  AD_OPTIONS, MASTER_CATALOG, CATEGORIES, EXTRA_CATALOG, brandsFor, modelsOf, categoryOfModel, setModelCategory, renameBrand, renameModel,
 };

@@ -1273,3 +1273,4 @@ button.rcal-d { cursor: pointer; }
 .nas-sched { width: 100%; border-collapse: collapse; font-size: 13.5px; margin-top: 8px; }
 .nas-sched td { padding: 7px 2px; border-bottom: 1px solid var(--line); }
 .nas-sched td:last-child { text-align: right; font-weight: 600; }
+.cross-cat { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; } .cross-cat .help { margin: 0 4px 0 0; }
