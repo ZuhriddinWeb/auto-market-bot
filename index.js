@@ -3058,6 +3058,16 @@ function autoPostsView() {
     Object.keys(CAP_STYLES).forEach((k, i) => { kb.text(`${k === cp ? "✅ " : ""}${CAP_STYLES[k]}`, `pc_set:${k}`); if (i % 3 === 2) kb.row(); });
     kb.row().text("👁 Namuna", "ps_prev").text(postRestyleJob ? "⏹ To'xtatish" : "🔄 Faol e'lonlarga qo'llash", postRestyleJob ? "ps_stop" : "ps_bulk").row();
   }
+  if (autoPage === 0) {
+    text += `\n🎉 <b>«Sotildi» xabari:</b> ${soldPost.name()}\n<i>Rasm va matn alohida tanlanadi. Eski xabarlarni yangilash — «🔄». Ilgari chiqqanlarini bot tanishi uchun ularni kanaldan botga forward qiling.</i>\n`;
+    const si = soldPost.img(), sc = soldPost.cap();
+    const SCN = require("./soldcard");
+    kb.text("🎉 SOTILDI — RASM:", "noop").row();
+    Object.keys(SCN.IMG_NAMES).forEach((k, i) => { kb.text(`${k === si ? "✅ " : ""}${SCN.IMG_NAMES[k]}`, `si_set:${k}`); if (i % 2 === 1) kb.row(); });
+    kb.row().text("🎉 SOTILDI — MATN:", "noop").row();
+    Object.keys(SCN.CAP_NAMES).forEach((k, i) => { kb.text(`${k === sc ? "✅ " : ""}${SCN.CAP_NAMES[k]}`, `sc_set:${k}`); if (i % 2 === 1) kb.row(); });
+    kb.row().text("👁 Namuna", "sl_prev").text(soldPost.running() ? "⏹ To'xtatish" : "🔄 Eski xabarlarni yangilash", soldPost.running() ? "sl_stop" : "sl_bulk").row();
+  }
   if (autoPage === 2) {
     text += `\n<i>⏱ Navbat va oraliq: /navbat · 🗺 Viloyat kanallari: /viloyat</i>\n`;
     if (WEBAPP_URL) {
@@ -3137,6 +3147,11 @@ const rentSvc = require("./rent").createRentService({
 const referral = require("./referral").createReferral({
   db, bot, ADMIN_ID, CHANNEL_ID, InlineKeyboard, isAutoOn, getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v),
   activatePromo: (ad, kind, days) => activatePromo(ad, kind, days), botUsername: async () => cachedBotUsername || (cachedBotUsername = (await bot.api.getMe()).username),
+});
+// 🎉 «Sotildi» tabrik xabari: rasm/matn ko'rinishlari, eski xabarlarni yangilash (soldpost.js + soldcard.js)
+const soldPost = require("./soldpost").createSoldPost({
+  bot, db, sharp, InputFile, CHANNEL_ID, ADMIN_ID, settings: botSettings, setBotSetting: (k, v) => setBotSetting(k, v),
+  downloadBuffer: (u) => downloadBuffer(u), priceTxt: (a) => priceTxt(a), formatNum: (n) => formatNum(n), webappUrl: WEBAPP_URL,
 });
 // ⚡ Tez sotish: e'lon avtosalonlarga yuboriladi, ular narx taklif qiladi (quicksell.js)
 const quickSell = require("./quicksell").createQuickSell({
@@ -3452,6 +3467,44 @@ bot.callbackQuery(/^(pi|pc)_set:([0-9a-zA-Z])$/, async (ctx) => {
   catch (e) { return ctx.answerCallbackQuery({ text: "Saqlab bo'lmadi, qayta urinib ko'ring.", show_alert: true }).catch(() => {}); }
   await ctx.answerCallbackQuery({ text: `${isImg ? "🖼 Rasm" : "📝 Matn"}: ${(isImg ? IMG_STYLES : CAP_STYLES)[k]}` }).catch(() => {});
   await showAutoPosts(ctx);
+});
+// 🎉 «Sotildi» xabari: rasm / matn, namuna, eskilarini yangilash
+bot.callbackQuery(/^(si|sc)_set:([0-9a-zA-Z])$/, async (ctx) => {
+  if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {});
+  const ok = await soldPost.set(ctx.match[1] === "si" ? "img" : "cap", ctx.match[2]).catch(() => false);
+  if (!ok) return ctx.answerCallbackQuery({ text: "Saqlab bo'lmadi", show_alert: true }).catch(() => {});
+  await ctx.answerCallbackQuery({ text: `🎉 Sotildi: ${soldPost.name()}` }).catch(() => {});
+  await showAutoPosts(ctx);
+});
+bot.callbackQuery("sl_prev", async (ctx) => {
+  if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {});
+  await ctx.answerCallbackQuery({ text: "⏳ Tayyorlanmoqda..." }).catch(() => {});
+  const [[ad]] = await db.execute("SELECT * FROM ads WHERE status = 'sold' ORDER BY (photoId IS NOT NULL AND photoId <> '') DESC, sold_at DESC LIMIT 1");
+  if (!ad) return ctx.reply("Namuna uchun sotilgan e'lon yo'q.");
+  try {
+    const p = await soldPost.build(ad);
+    await ctx.reply(`👁 <b>Namuna: «${soldPost.name()}»</b> — oxirgi sotilgan e'lon (#${ad.id}). Kanalga hech narsa yuborilmadi.`, { parse_mode: "HTML" });
+    const buf = p.ik !== "0" ? await soldPost.image(ad).catch(() => null) : null;
+    if (buf) await ctx.replyWithPhoto(new InputFile(buf, "sold.jpg"), { caption: p.caption, parse_mode: "HTML", reply_markup: p.markup });
+    else await ctx.reply(p.caption, { parse_mode: "HTML", reply_markup: p.markup, link_preview_options: { is_disabled: true } });
+  } catch (e) { console.error("Sotildi namuna:", e); await ctx.reply("❌ Namunani tayyorlab bo'lmadi: " + (e.description || e.message)); }
+});
+bot.callbackQuery("sl_stop", async (ctx) => {
+  if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {});
+  await ctx.answerCallbackQuery({ text: soldPost.stopBulk() ? "⏹ To'xtatilmoqda..." : "Jarayon yo'q" }).catch(() => {});
+  setTimeout(() => showAutoPosts(ctx).catch(() => {}), 1500);
+});
+bot.callbackQuery("sl_bulk", async (ctx) => {
+  if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {});
+  const c = await soldPost.counts();
+  const r = await soldPost.startBulk((t) => ctx.reply(t, { parse_mode: "HTML" }));
+  if (!r.ok) {
+    await ctx.answerCallbackQuery().catch(() => {});
+    return ctx.reply(`ℹ️ ${r.error}` + (c.unknown ? `\n\n📥 <b>${c.unknown} ta</b> sotilgan e'lonning eski «Sotildi» xabari botga hali tanish emas. Ularni kanaldan belgilab (bir yo'la 100 tagacha) shu botga <b>forward</b> qiling — bot o'zi taniydi, keyin «🔄» ni qayta bosing.` : ""), { parse_mode: "HTML" });
+  }
+  await ctx.answerCallbackQuery({ text: `🔄 ${r.total} ta xabar yangilanmoqda` }).catch(() => {});
+  if (c.unknown) await ctx.reply(`📥 Yana <b>${c.unknown} ta</b> eski «Sotildi» xabari botga tanish emas — ularni kanaldan botga forward qilsangiz, ular ham yangilanadi.`, { parse_mode: "HTML" });
+  await showAutoPosts(ctx).catch(() => {});
 });
 bot.callbackQuery("ps_prev", async (ctx) => {
   if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {});
@@ -7122,6 +7175,7 @@ bot.use(createConversation(rejectReasonConversation));
 bot.use(createConversation(editPriceConversation));
 bot.use(createConversation(soldConversation));
 // 📥 Admin forward qilgan e'lonlar — faol suhbat bo'lmaganda (suhbatlar uni o'zi yutadi)
+bot.use((ctx, next) => soldPost.mw(ctx, next)); // 📥 kanaldan forward qilingan eski «Sotildi» xabarlari
 bot.use((ctx, next) => (importer ? importer.mw(ctx, next) : next()));
 
 // Yangi e'lonni rad etish tugmasi
@@ -7209,45 +7263,9 @@ bot.callbackQuery(/^confirm_sold:(\d+)/, async (ctx) => {
         await ctx.editMessageText("✅ <b>Kanalda sotildi deb belgilandi!</b>", { parse_mode: "HTML" });
         await bot.api.sendMessage(ad.userId, `🎉 <b>Tabriklaymiz!</b>\n\nSizning <b>${ad.carDetails}</b> e'loningiz kanalda "SOTILDI" deb belgilandi.`, { parse_mode: "HTML" });
 
-        // Avtomatik tabriknoma (Reklama) asosiy kanalga
-               // Mashina necha kunda sotilganini hisoblaymiz
-                // Mashina necha kunda sotilganini hisoblaymiz
-        let daysText = "o'z xaridorini topdi";
-        try {
-            const createdDate = new Date(ad.created_at);
-            const now = new Date();
-            const diffDays = Math.floor((now - createdDate) / (1000 * 60 * 60 * 24));
-
-            // FAQAT tez sotilgan (7 kungacha) mashinalar uchun kun sonini ko'rsatamiz.
-            // Uzoq turganlar uchun kun yozilmaydi (teskari taassurot bo'lmasligi uchun).
-            if (diffDays <= 0) {
-                daysText = "atigi <b>bugun</b> joylanib, bugunoq o'z xaridorini topdi";
-            } else if (diffDays === 1) {
-                daysText = "atigi <b>1 kunda</b> o'z xaridorini topdi";
-            } else if (diffDays <= 7) {
-                daysText = `atigi <b>${diffDays} kunda</b> o'z xaridorini topdi`;
-            } else {
-                // 7 kundan ko'p — son yozilmaydi, shunchaki "sotildi"
-                daysText = "o'z xaridorini topdi";
-            }
-        } catch (e) {
-            daysText = "o'z xaridorini topdi";
-        }
-        // Avtomatik tabriknoma (Reklama) asosiy kanalga
-               // Avtomatik tabriknoma (Reklama) asosiy kanalga
-        const soldPriceText = ad.sold_price ? ` <b>${formatNum(ad.sold_price)}$ ga</b>` : "";
-        const congratsText =
-          `🎉 <b>YANA BITTA MOSHINA SOTILDI!</b>\n\n` +
-          `🚗 <b>${ad.carDetails}</b> — ${daysText}${soldPriceText}! 🤝\n\n` +
-          `Sotuvchini tabriklaymiz! Bizning botimiz orqali mashinalar <b>maklersiz, komissiyasiz va tez</b> sotilmoqda.\n\n` +
-          `🚘 <b>Sizda ham sotiladigan mashina bormi?</b>\n` +
-          `Uni bepul joylang — minglab xaridor kutmoqda! 👇\n` +
-          `🤖 @arzonida_bot`;
-
-        if (isAutoOn("sold_congrats")) await bot.api.sendMessage(CHANNEL_ID, congratsText, {
-            parse_mode: "HTML",
-            reply_to_message_id: ad.channelMsgId 
-        });
+        // 🎉 Avtomatik tabrik xabari asosiy kanalga — admin tanlagan rasm/matn ko'rinishida (soldpost.js)
+        if (isAutoOn("sold_congrats")) await soldPost.send({ ...ad, status: "sold", sold_at: new Date() })
+          .catch((e) => console.error("Sotildi tabrigi:", e.description || e.message));
 
       } catch (e) {
         console.error("Sotildi qilishda xatolik:", e);
@@ -9425,6 +9443,7 @@ dbReady.finally(async () => {
   db.execute("UPDATE ads a JOIN car_models m ON m.id = a.model_id SET a.category = m.category WHERE m.category IN ('truck', 'special') AND COALESCE(a.category, 'car') = 'car'")
     .then(([r]) => { if (r && r.affectedRows) console.log(`🗂 ${r.affectedRows} ta e'lon toifasi modelga moslandi`); }).catch(() => {});
   referral.ensure(); // 🎁 referrals jadvali
+  soldPost.ensureSchema(); // 🎉 «Sotildi» xabari id/ko'rinishi
   rentSvc.ensureCal(); // 📅 ijara kalendari
   services.ensure(); // 🛠 xizmatlar katalogi
   quickSell.ensure().then(() => quickSell.startTimer()); // ⚡ tez sotish
@@ -9477,6 +9496,7 @@ dbReady.finally(async () => {
         styles: () => POST_STYLES, postStyle: () => postStyle(),
         postLook: () => ({ img: imgStyle(), cap: capStyle(), imgStyles: IMG_STYLES, capStyles: CAP_STYLES, name: styleName(), running: !!postRestyleJob }),
         setPostLook: async (kind, k) => { const M = kind === "img" ? IMG_STYLES : CAP_STYLES; if (!M[k]) return false; await setBotSetting(kind === "img" ? "post:img" : "post:cap", k); return true; },
+        soldLook: () => soldPost.info(), setSoldLook: (kind, k) => soldPost.set(kind, k), soldCard: (id) => soldPost.cardJpeg(id),
         recentActions: () => recentActions,
         adMode: () => adMode(), adModes: AD_MODES, hasWebApp: !!WEBAPP_URL, importer, referral, CUR,
         isKanal: (k) => kanal.FEATURES.some((f) => f.key === k),

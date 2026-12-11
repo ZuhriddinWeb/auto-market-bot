@@ -1494,7 +1494,7 @@ function startWebApp(deps) {
     try { const [rs] = await db.execute("SELECT source, COUNT(*) AS c FROM ads WHERE created_at >= NOW() - INTERVAL 14 DAY GROUP BY source"); rs.forEach((r) => { if (r.source === "miniapp") adSources.app += Number(r.c); else adSources.bot += Number(r.c); }); } catch (e) {}
     const imp = F.importer ? { days: F.importer.days(), stats: await F.importer.stats().catch(() => []) } : null;
     const refInfo = F.referral ? { need: F.referral.need(), days: F.referral.days(), on: F.referral.on(), stats: await F.referral.stats() } : null;
-    sendJson(res, 200, { ok: true, refInfo, importInfo: imp, adMode: F.adMode(), adModes: F.adModes, hasWebApp: F.hasWebApp, adSources, groups: F.groups, items: F.items(), styles: F.styles(), style: F.postStyle(), look: F.postLook ? F.postLook() : null, kanal: F.kanal.status(), regionsList: F.kanal.REGIONS, queue: await F.kanal.queueList() });
+    sendJson(res, 200, { ok: true, refInfo, importInfo: imp, adMode: F.adMode(), adModes: F.adModes, hasWebApp: F.hasWebApp, adSources, groups: F.groups, items: F.items(), styles: F.styles(), style: F.postStyle(), look: F.postLook ? F.postLook() : null, soldLook: F.soldLook ? await F.soldLook() : null, kanal: F.kanal.status(), regionsList: F.kanal.REGIONS, queue: await F.kanal.queueList() });
   }
   async function handleAdminFeatureSet(req, res, user) {
     if (!needAdmin(res, user)) return;
@@ -1521,6 +1521,14 @@ function startWebApp(deps) {
       const L = F.postLook();
       logLine(user, `🖥 Admin (ilova): post ko'rinishi — ${L.name}`, null, 0);
       return sendJson(res, 200, { ok: true, look: L });
+    }
+    if (b.soldImg != null || b.soldCap != null) { // 🎉 «Sotildi» xabari: rasm va matn
+      if (!F.setSoldLook) return sendJson(res, 400, { ok: false, error: "Mavjud emas" });
+      const ok = b.soldImg != null ? await F.setSoldLook("img", String(b.soldImg)) : await F.setSoldLook("cap", String(b.soldCap));
+      if (!ok) return sendJson(res, 400, { ok: false, error: "Noma'lum uslub" });
+      const L = await F.soldLook();
+      logLine(user, `🖥 Admin (ilova): «Sotildi» ko'rinishi — ${L.name}`, null, 0);
+      return sendJson(res, 200, { ok: true, soldLook: L });
     }
     if (b.importDays != null) {
       if (!F.importer || !(await F.importer.setDays(b.importDays))) return sendJson(res, 400, { ok: false, error: "Noto'g'ri muddat" });
@@ -1944,6 +1952,15 @@ function startWebApp(deps) {
         const type = { png: "image/png", svg: "image/svg+xml", webp: "image/webp" }[lg[2]];
         res.writeHead(200, { "Content-Type": type, "Cache-Control": "public, max-age=604800", "X-Content-Type-Options": "nosniff", ...(lg[2] === "svg" ? { "Content-Security-Policy": "script-src 'none'" } : {}) });
         return res.end(fs.readFileSync(file));
+      }
+      // 🎉 «Sotildi» kartasi — kanaldagi eski matnli tabrik xabariga rasm (havola ko'rinishi) shu manzildan olinadi
+      const sc = req.method === "GET" && p.match(/^\/sold-card\/(\d{1,10})\.jpg$/);
+      if (sc) {
+        const F = AF();
+        const buf = F && F.soldCard ? await F.soldCard(Number(sc[1])).catch(() => null) : null;
+        if (!buf) { res.writeHead(404); return res.end(); }
+        res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff" });
+        return res.end(buf);
       }
       if (req.method === "GET" && p === "/health") { res.writeHead(200, { "Content-Type": "text/plain" }); return res.end("ok"); }
       if (req.method === "GET" && p === "/api/catalog") {

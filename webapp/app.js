@@ -3823,6 +3823,37 @@
         ]),
       ], "w2");
     }
+    // 🎉 «Sotildi» tabrik xabari: rasm va matn alohida, eski xabarlarni yangilash (⏹ to'xtatish bilan)
+    var SOLD_IMG_DESC = { "0": "Faqat matn, rasmsiz (hozirgidek)", t: "Yashil fon, konfetti, ramkali rasm, katta «SOTILDI!»", s: "To'liq rasm, qizil dumaloq muhr, oltin narx", h: "Rasm + 3 katak (kun, narx, hudud) + «joylandi → sotildi»" };
+    var SOLD_CAP_DESC = { "0": "Hozirgi «Yana bitta moshina sotildi!»", A: "3 qator: narx, kun, hudud + chaqiriq", B: "«Dekabr oyidagi 27-sotuv!» + haftalik son", C: "«Kalit topshirildi» + 3 qadam + 2 tugma" };
+    function soldCard() {
+      var L = data.soldLook;
+      function picker(kind, map, cur, desc) {
+        return h("div", { class: "look-grid" }, Object.keys(map).map(function (k) {
+          return h("button", { type: "button", class: "look-opt" + (k === cur ? " on" : ""), "aria-pressed": k === cur ? "true" : "false", onclick: function () {
+            if (k === cur) return;
+            var b = {}; b[kind === "img" ? "soldImg" : "soldCap"] = k;
+            api("/api/admin/features", { json: b }).then(function (r) { if (!r || !r.ok) return toast((r && r.error) || "Bajarib bo'lmadi"); data.soldLook = r.soldLook; haptic("select"); toast("🎉 " + r.soldLook.name); draw(); });
+          } }, [h("b", { text: map[k] }), h("small", { text: desc[k] || "" })]);
+        }));
+      }
+      var T = "«Sotildi» xabari";
+      var stat = L.running
+        ? h("div", { class: "notice" }, [h("span", { text: "⏳" }), h("div", null, [h("b", { text: "Eski «Sotildi» xabarlari yangilanmoqda" + (L.progress ? " — " + L.progress.done + "/" + L.progress.total : "") }), h("span", { class: "s", text: "To'xtatish — pastdagi «⏹» tugmasi. Qolganlari keyin davom ettiriladi." })])])
+        : h("p", { class: "help", style: "margin-top:10px", text: "Kanalda: " + L.known + " ta xabar botga tanish" + (L.todo ? " (" + L.todo + " tasi hali eski ko'rinishda)" : "") + "." + (L.unknown ? " " + L.unknown + " ta eski xabarni bot hali tanimaydi — ularni kanaldan belgilab, botga forward qiling (bir yo'la 100 tagacha), keyin «Eski xabarlarni yangilash»." : "") });
+      return apCard("«Sotildi» xabari ko'rinishi", "check", null, [
+        h("p", { class: "help", text: "Mashina sotilganda kanalda e'longa javob sifatida chiqadigan tabrik. Rasm va matnni alohida tanlang. Ko'rishlar soni hech qayerda ko'rsatilmaydi." }),
+        h("p", { class: "look-h", text: "🖼 Rasm" }), picker("img", L.imgStyles, L.img, SOLD_IMG_DESC),
+        h("p", { class: "look-h", text: "📝 Matn" }), picker("cap", L.capStyles, L.cap, SOLD_CAP_DESC),
+        stat,
+        h("div", { class: "ap-btns" }, [
+          h("button", { type: "button", class: "btn secondary", text: "👁 Namuna", onclick: function () { go("/admin/bot?d=sl_prev&t=" + encodeURIComponent(T)); } }),
+          L.running
+            ? h("button", { type: "button", class: "btn danger", text: "⏹ Yangilashni to'xtatish", onclick: function () { confirmBox("Eski «Sotildi» xabarlarini yangilash to'xtatilsinmi? Qolganlarini keyin davom ettirish mumkin.", function () { go("/admin/bot?d=sl_stop&t=" + encodeURIComponent(T)); }); } })
+            : h("button", { type: "button", class: "btn secondary", text: "🔄 Eski xabarlarni yangilash", onclick: function () { confirmBox("Kanaldagi eski «Sotildi» xabarlari «" + L.name + "» ko'rinishiga o'tkazilsinmi? Xabarlar joyida qoladi, kanalga yangi post chiqmaydi. To'xtatish mumkin.", function () { go("/admin/bot?d=sl_bulk&t=" + encodeURIComponent(T)); }); } }),
+        ]),
+      ], "w2");
+    }
     function systemExtras() {
       var K = data.kanal || {}, out = [];
       // ⏱ Navbat
@@ -3897,6 +3928,7 @@
       var grid = h("div", { class: "ap-grid" });
       if (!search && (filter === "all" || filter === "post") && data.hasWebApp) grid.appendChild(adModeCard());
       if (!search && (filter === "all" || filter === "post")) grid.appendChild(styleCard());
+      if (!search && (filter === "all" || filter === "voqea") && data.soldLook) grid.appendChild(soldCard());
       FEAT_ORDER.forEach(function (g) {
         if (filter !== "all" && filter !== g) return;
         var items = data.items.filter(function (x) { return x.group === g && (!search || (x.btn + " " + x.title + " " + x.when).toLowerCase().indexOf(search) !== -1); });

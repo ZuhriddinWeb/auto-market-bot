@@ -227,4 +227,4 @@ async function render(sharp, layout, buffers, o) {
   return base.composite(comps).jpeg({ quality: 88 }).toBuffer();
 }
 
-module.exports = { premium, meterCard, brandFrame, render, W, H };
+module.exports = { premium, meterCard, brandFrame, render, W, H, util: { esc, T, fit, tw, logo, brandText, plate, plateW, icon, C, F } };
