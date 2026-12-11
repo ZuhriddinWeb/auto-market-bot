@@ -136,6 +136,7 @@ async function ensureSchema(db) {
     // ✏️ Admin nomini o'zgartirsa — asl (katalogdagi) nom shu yerda saqlanadi, bot qayta ishga tushganda dublikat qo'shilmaydi
     "ALTER TABLE car_brands ADD COLUMN orig_name VARCHAR(100) DEFAULT NULL",
     "ALTER TABLE car_models ADD COLUMN orig_name VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE car_models ADD COLUMN hidden TINYINT NOT NULL DEFAULT 0", // 🙈 admin yashirgan model (eski e'lonlar uchun saqlanadi)
     "ALTER TABLE ads ADD COLUMN brand_id INT DEFAULT NULL",
     "ALTER TABLE ads ADD COLUMN model_id INT DEFAULT NULL",
     "ALTER TABLE ads ADD COLUMN source VARCHAR(20) DEFAULT 'bot'",
@@ -261,23 +262,38 @@ async function setModelCategory(db, id, cat) {
 }
 
 // Bazadan xotiraga yuklaydi
+let adminModels = new Map();
+// Admin uchun: markaning barcha modellari (yashirinlari ham)
+function adminModelsOf(brandId) { return adminModels.get(Number(brandId)) || []; }
+// 🙈 Modelni yashirish / qayta ko'rsatish
+async function setModelHidden(db, id, hidden) {
+  const m = modelById(id); if (!m) return { ok: false, error: "Model topilmadi." };
+  await db.execute("UPDATE car_models SET hidden = ? WHERE id = ?", [hidden ? 1 : 0, m.id]);
+  await reload(db);
+  return { ok: true, model: modelById(m.id) };
+}
 async function reload(db) {
   const brandRows = await rowsWithOrig(db, "SELECT id, name, aliases, orig_name FROM car_brands ORDER BY sort_order, name", "SELECT id, name, aliases FROM car_brands ORDER BY sort_order, name");
   let modelRows;
-  try { [modelRows] = await db.execute("SELECT id, brand_id, name, aliases, category, orig_name FROM car_models ORDER BY sort_order, name"); }
-  catch (e) { try { [modelRows] = await db.execute("SELECT id, brand_id, name, aliases, category FROM car_models ORDER BY sort_order, name"); } catch (e2) { [modelRows] = await db.execute("SELECT id, brand_id, name, aliases FROM car_models ORDER BY sort_order, name"); } }
+  try { [modelRows] = await db.execute("SELECT id, brand_id, name, aliases, category, orig_name, hidden FROM car_models ORDER BY sort_order, name"); }
+  catch (e0) { try { [modelRows] = await db.execute("SELECT id, brand_id, name, aliases, category, orig_name FROM car_models ORDER BY sort_order, name"); }
+  catch (e) { try { [modelRows] = await db.execute("SELECT id, brand_id, name, aliases, category FROM car_models ORDER BY sort_order, name"); } catch (e2) { [modelRows] = await db.execute("SELECT id, brand_id, name, aliases FROM car_models ORDER BY sort_order, name"); } } }
 
   const brands = brandRows.map(b => ({ id: b.id, name: b.name, aliases: splitAliases(b.aliases), origName: b.orig_name || null, models: [] }));
   const nextBrandsById = new Map(brands.map(b => [b.id, b]));
   const nextModelsById = new Map();
   const nextAllModels = [];
+  const nextAdminModels = new Map(); // brandId -> barcha modellar (yashirinlari bilan) — faqat admin uchun
 
   for (const m of modelRows) {
     const brand = nextBrandsById.get(m.brand_id);
     if (!brand) continue;
     const category = CATEGORIES[m.category] ? m.category : "car";
-    const model = { id: m.id, name: m.name, brandId: brand.id, brandName: brand.name, category, origName: m.orig_name || null };
-    brand.models.push({ id: m.id, name: m.name, category });
+    const hidden = Number(m.hidden) === 1;
+    const model = { id: m.id, name: m.name, brandId: brand.id, brandName: brand.name, category, origName: m.orig_name || null, hidden };
+    if (!nextAdminModels.has(brand.id)) nextAdminModels.set(brand.id, []);
+    nextAdminModels.get(brand.id).push({ id: m.id, name: m.name, category, hidden });
+    if (!hidden) brand.models.push({ id: m.id, name: m.name, category }); // yashirin model formalar va ro'yxatlarda ko'rinmaydi
     nextModelsById.set(m.id, model);
     const keys = [m.name, m.orig_name, ...splitAliases(m.aliases)].map(norm).filter(Boolean);
     nextAllModels.push({ ...model, keys });
@@ -296,6 +312,7 @@ async function reload(db) {
   cache = { brands: brands.map(b => ({ id: b.id, name: b.name, models: b.models })) };
   brandsById = nextBrandsById;
   modelsById = nextModelsById;
+  adminModels = nextAdminModels;
   allModels = nextAllModels;
   brandMatchers = matchers;
 }
@@ -443,10 +460,10 @@ async function removeModel(db, modelId) {
   const m = modelById(modelId);
   if (!m) return { ok: false, error: "Model topilmadi." };
   const used = await usageCount(db, "model_id", m.id);
-  if (used) return { ok: false, error: `Bu model ${used} ta e'lon yoki obunada ishlatilgan — o'chirib bo'lmaydi.` };
+  if (used) return { ok: false, error: `Bu model ${used} ta e'lon yoki obunada ishlatilgan — o'chirib bo'lmaydi (eski e'lonlar buziladi).` };
   const names = [m.name, m.origName].filter(Boolean).map(norm), bnames = [m.brandName, (brandById(m.brandId) || {}).origName].filter(Boolean).map(norm);
   if ([...MASTER_CATALOG, ...EXTRA_CATALOG].some(b => bnames.includes(norm(b.brand)) && b.models.some(x => names.includes(norm(typeof x === "string" ? x : x.name)))))
-    return { ok: false, error: "Bu model asosiy ro'yxatda — bot qayta ishga tushganda yana qo'shiladi. O'chirish o'rniga nomini yoki toifasini o'zgartiring." };
+    return { ok: false, error: "Bu model asosiy ro'yxatda — o'chirilsa, bot qayta ishga tushganda yana qo'shiladi." };
   await db.execute("DELETE FROM car_models WHERE id = ?", [m.id]);
   await reload(db);
   return { ok: true, model: m };
@@ -542,5 +559,5 @@ module.exports = {
   addBrand, removeBrand, removeModel, usageCount, loadOptions, addOption, removeOption, EDITABLE_OPTIONS,
   get, brandById, modelById, findBrand, findModel,
   matchCarDetails, carName, modelFilter, norm,
-  AD_OPTIONS, MASTER_CATALOG, CATEGORIES, EXTRA_CATALOG, brandsFor, modelsOf, categoryOfModel, setModelCategory, renameBrand, renameModel,
+  AD_OPTIONS, MASTER_CATALOG, CATEGORIES, EXTRA_CATALOG, brandsFor, modelsOf, categoryOfModel, setModelCategory, renameBrand, renameModel, adminModelsOf, setModelHidden,
 };

@@ -3842,10 +3842,12 @@ function brandsView(page, cat = "car") {
 function brandView(b, cat) {
   cat = CATK(cat || (b.models[0] && b.models[0].category) || "car");
   const cv = catalog.CATEGORIES[cat];
-  const own = b.models.filter((m) => (m.category || "car") === cat);
-  const other = b.models.filter((m) => (m.category || "car") !== cat);
+  const allM = catalog.adminModelsOf(b.id); // yashirinlari ham
+  const own = allM.filter((m) => (m.category || "car") === cat);
+  const other = allM.filter((m) => (m.category || "car") !== cat);
   let text = `🏷 <b>${escapeHtml(b.name)}</b> · ${cv.emoji} ${cv.name}: <b>${own.length}</b> ta model\n\n`;
-  text += own.length ? own.map((m) => escapeHtml(m.name)).join(", ") : "<i>Bu toifada hali model yo'q.</i>";
+  text += own.length ? own.map((m) => escapeHtml(m.name) + (m.hidden ? " 🙈" : "")).join(", ") : "<i>Bu toifada hali model yo'q.</i>";
+  if (own.some((m) => m.hidden)) text += "\n<i>🙈 — yashirilgan (e'lon berishda ko'rinmaydi)</i>";
   if (other.length) {
     text += "\n\n<b>Boshqa toifalarda:</b>";
     for (const [ck, c2] of Object.entries(catalog.CATEGORIES)) { const l = other.filter((m) => (m.category || "car") === ck); if (l.length) text += `\n${c2.emoji} ${c2.short} (${l.length}): ${l.map((m) => escapeHtml(m.name)).join(", ")}`; }
@@ -3854,10 +3856,10 @@ function brandView(b, cat) {
   const kb = new InlineKeyboard();
   catTabs(kb, cat, (ck) => `cat_b:${b.id}:${ck}`);
   kb.text(`➕ Model qo'shish (${cv.emoji} ${cv.short})`, `cat_addmodel:${b.id}:${cat}`).row();
-  own.slice(0, 60).forEach((m, i) => { kb.text(m.name, `cat_m:${m.id}`); if (i % 3 === 2) kb.row(); });
+  own.slice(0, 60).forEach((m, i) => { kb.text(`${m.hidden ? "🙈 " : ""}${m.name}`, `cat_m:${m.id}`); if (i % 3 === 2) kb.row(); });
   kb.row();
   kb.text("✏️ Marka nomini o'zgartirish", `cat_renb:${b.id}:${cat}`).row();
-  if (!b.models.length) kb.text("🗑 Markani o'chirish", `cat_delb:${b.id}`).row();
+  if (!allM.length) kb.text("🗑 Markani o'chirish", `cat_delb:${b.id}`).row();
   kb.text(`🔙 ${cv.short} markalar`, `cat_brands:${cat}:0`);
   return { text, kb };
 }
@@ -3904,21 +3906,33 @@ bot.callbackQuery(/^cat_renm:(\d+)$/, adminOnly(async (ctx) => {
   await ctx.answerCallbackQuery().catch(() => {});
   await ctx.reply(`✏️ <b>${escapeHtml(m.brandName)} ${escapeHtml(m.name)}</b> — yangi model nomini yozing.\n<i>Eski nom bilan berilgan e'lonlar va qidiruvlar ham topilaveradi.</i>\nBekor qilish: /cancel`, { parse_mode: "HTML" });
 }));
-bot.callbackQuery(/^cat_m:(\d+)$/, adminOnly(async (ctx) => {
-  const m = catalog.modelById(ctx.match[1]);
-  if (!m) return ctx.answerCallbackQuery({ text: "Model topilmadi.", show_alert: true }).catch(() => {});
-  await ctx.answerCallbackQuery().catch(() => {});
+async function modelView(m) {
   const used = await catalog.usageCount(db, "model_id", m.id).catch(() => 0);
   const mc = m.category || "car";
-  const text = `${catalog.CATEGORIES[mc].emoji} <b>${escapeHtml(m.brandName)} ${escapeHtml(m.name)}</b>\n🗂 Toifa: <b>${catalog.CATEGORIES[mc].name}</b>\n\n📋 Ishlatilgan: <b>${used}</b> ta e'lon / obuna` +
-    (used ? "\n<i>E'lonlarda ishlatilgan model o'chirilmaydi.</i>" : "") + "\n\n<i>Toifani o'zgartirsangiz, shu modeldagi e'lonlar ham bozorda o'sha bo'limga o'tadi.</i>";
+  const text = `${catalog.CATEGORIES[mc].emoji} <b>${escapeHtml(m.brandName)} ${escapeHtml(m.name)}</b>${m.hidden ? " 🙈 <i>(yashirilgan)</i>" : ""}\n🗂 Toifa: <b>${catalog.CATEGORIES[mc].name}</b>\n\n📋 Ishlatilgan: <b>${used}</b> ta e'lon / obuna` +
+    (m.hidden ? "\n\n🙈 <i>Bu model e'lon berish va qidiruv ro'yxatlarida ko'rinmaydi. Eski e'lonlar joyida qoladi.</i>" : "") +
+    "\n\n<i>Toifani o'zgartirsangiz, shu modeldagi e'lonlar ham bozorda o'sha bo'limga o'tadi.</i>";
   const kb = new InlineKeyboard();
   Object.entries(catalog.CATEGORIES).forEach(([ck, cv]) => kb.text(`${ck === mc ? "✅ " : ""}${cv.emoji} ${cv.short}`, `cat_mc:${m.id}:${ck}`));
   kb.row();
   kb.text("✏️ Nomini o'zgartirish", `cat_renm:${m.id}`).row();
-  if (!used) kb.text("🗑 Modelni o'chirish", `cat_delm:${m.id}`).row();
+  kb.text(m.hidden ? "👁 Ro'yxatlarda qayta ko'rsatish" : "🙈 Ro'yxatlardan yashirish", `cat_hide:${m.id}:${m.hidden ? 0 : 1}`).row();
+  kb.text("🗑 Modelni o'chirish", `cat_delm:${m.id}`).row(); // ishlatilgan bo'lsa — sababi aytiladi va yashirish taklif qilinadi
   kb.text(`🔙 ${m.brandName}`, `cat_b:${m.brandId}:${mc}`);
-  await editOrReply(ctx, { text, kb });
+  return { text, kb };
+}
+bot.callbackQuery(/^cat_m:(\d+)$/, adminOnly(async (ctx) => {
+  const m = catalog.modelById(ctx.match[1]);
+  if (!m) return ctx.answerCallbackQuery({ text: "Model topilmadi.", show_alert: true }).catch(() => {});
+  await ctx.answerCallbackQuery().catch(() => {});
+  await editOrReply(ctx, await modelView(m));
+}));
+// 🙈 Yashirish / 👁 qayta ko'rsatish
+bot.callbackQuery(/^cat_hide:(\d+):([01])$/, adminOnly(async (ctx) => {
+  const r = await catalog.setModelHidden(db, Number(ctx.match[1]), ctx.match[2] === "1");
+  if (!r.ok) return ctx.answerCallbackQuery({ text: r.error, show_alert: true }).catch(() => {});
+  await ctx.answerCallbackQuery({ text: r.model.hidden ? `🙈 ${r.model.name} ro'yxatlardan yashirildi` : `👁 ${r.model.name} yana ko'rinadi` }).catch(() => {});
+  await editOrReply(ctx, await modelView(r.model));
 }));
 // 🗂 Model toifasini o'zgartirish (masalan Labo: yengil ↔ yuk)
 bot.callbackQuery(/^cat_mc:(\d+):(car|truck|special)$/, adminOnly(async (ctx) => {
@@ -3931,7 +3945,7 @@ bot.callbackQuery(/^cat_mc:(\d+):(car|truck|special)$/, adminOnly(async (ctx) =>
 bot.callbackQuery(/^cat_delm:(\d+)$/, adminOnly(async (ctx) => {
   const m = catalog.modelById(ctx.match[1]);
   const r = await catalog.removeModel(db, ctx.match[1]);
-  if (!r.ok) return ctx.answerCallbackQuery({ text: r.error, show_alert: true }).catch(() => {});
+  if (!r.ok) return ctx.answerCallbackQuery({ text: `${r.error}${m && !m.hidden ? "\n\n💡 «🙈 Yashirish» — yangi e'lonlarda chiqmaydi." : ""}`.slice(0, 199), show_alert: true }).catch(() => {});
   await ctx.answerCallbackQuery({ text: `🗑 ${m.name} o'chirildi` }).catch(() => {});
   const b = catalog.brandById(m.brandId);
   await editOrReply(ctx, b ? brandView(b, m.category) : brandsView(0, m.category));
