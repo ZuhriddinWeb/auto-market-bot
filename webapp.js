@@ -25,6 +25,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const zlib = require("zlib");
 
 let axios = null, sharp = null;
 try { axios = require("axios"); } catch (e) {}
@@ -108,14 +109,54 @@ function stripHtml(s) {
   return String(s || "").replace(/<[^>]+>/g, "").replace(/^[❗️❌⏳✅🚫]+\s*/u, "").trim();
 }
 
-function sendJson(res, status, obj) {
+// ⚡ Tezlik: 1 KB dan katta javoblar siqiladi (gzip — sekin internetda 5–8 barobar kam trafik).
+//   o.etag — javob o'zgarmagan bo'lsa 304 (ilova qayta yuklamaydi; katalog kabi kam o'zgaradigan ma'lumot uchun)
+function sendJson(res, status, obj, o = {}) {
   const body = JSON.stringify(obj);
-  res.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store",
-    "Content-Length": Buffer.byteLength(body),
-  });
+  const h = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": o.etag ? "private, no-cache" : "no-store" };
+  if (o.etag && status === 200) {
+    const tag = `"j${crypto.createHash("sha1").update(body).digest("base64url").slice(0, 20)}"`;
+    h.ETag = tag;
+    if (res.__inm && res.__inm === tag) { res.writeHead(304, h); return res.end(); }
+  }
+  if (body.length > 1024 && /\bgzip\b/.test(res.__ae || "")) {
+    const z = zlib.gzipSync(body, { level: 6 });
+    res.writeHead(status, { ...h, "Content-Encoding": "gzip", Vary: "Accept-Encoding", "Content-Length": z.length });
+    return res.end(z);
+  }
+  res.writeHead(status, { ...h, "Content-Length": Buffer.byteLength(body) });
   res.end(body);
+}
+
+// ⚡ Statik fayllar (app.js, app.css, index.html): bir marta o'qiladi va oldindan siqiladi (brotli + gzip).
+//   app.js / app.css havolalariga «?v=<hash>» qo'shiladi → telefon ularni 1 yil keshda saqlaydi va har ochilishda
+//   qayta yuklamaydi; yangi versiya chiqsa hash o'zgaradi va yangisi avtomatik olinadi. index.html — har safar
+//   tekshiriladi, lekin o'zgarmagan bo'lsa 304 (bir necha bayt).
+let slowLogAt = 0;
+const staticCache = new Map(); // file -> { raw, gz, br, etag, hash }
+function staticEntry(file, transform) {
+  let e = staticCache.get(file);
+  if (e) return e;
+  let raw = fs.readFileSync(file);
+  if (transform) raw = Buffer.from(transform(raw.toString("utf8")));
+  const hash = crypto.createHash("sha1").update(raw).digest("hex").slice(0, 12);
+  const compressible = /\.(js|css|html|svg|json)$/.test(file);
+  e = { raw, hash, etag: `"s${hash}"`,
+    gz: compressible ? zlib.gzipSync(raw, { level: 9 }) : null,
+    br: compressible ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }) : null };
+  staticCache.set(file, e);
+  return e;
+}
+function sendStatic(req, res, e, type, cache) {
+  const h = { "Content-Type": type, "Cache-Control": cache, ETag: e.etag, Vary: "Accept-Encoding", "X-Content-Type-Options": "nosniff" };
+  if (req.headers["if-none-match"] === e.etag) { res.writeHead(304, h); return res.end(); }
+  const ae = String(req.headers["accept-encoding"] || "");
+  let body = e.raw;
+  if (e.br && /\bbr\b/.test(ae)) { body = e.br; h["Content-Encoding"] = "br"; }
+  else if (e.gz && /\bgzip\b/.test(ae)) { body = e.gz; h["Content-Encoding"] = "gzip"; }
+  h["Content-Length"] = body.length;
+  res.writeHead(200, h);
+  res.end(req.method === "HEAD" ? undefined : body);
 }
 
 // So'rov tanasini chegaralangan hajmda o'qiydi
@@ -607,10 +648,30 @@ function startWebApp(deps) {
     console.error(`🖼 Rasm yuklanmadi (oxirgi 1 daqiqada ${photoErrN} ta, masalan #${adId}): ${String(e && e.message || e).slice(0, 120)}`);
     photoErrN = 0;
   }
-  async function loadPhoto(adId, idx, w) {
+  // ⚡ Diskdagi rasm keshi: kichraytirilgan rasmlar konteyner diskida saqlanadi (RAM sarflanmaydi).
+  //   RAM keshidan (60 ta) chiqib ketgan rasm Telegram'dan qayta yuklanmaydi — diskdan bir zumda beriladi.
+  //   Hajmi ~150 MB bilan cheklangan; eng eskilari o'chiriladi. Qayta deploy'da tozalanadi — bu normal.
+  const PHOTO_DIR = path.join(require("os").tmpdir(), "ab-photo");
+  const PHOTO_DISK_MAX = 150 * 1024 * 1024;
+  let photoDiskOk = true, photoWrites = 0;
+  try { fs.mkdirSync(PHOTO_DIR, { recursive: true }); } catch (e) { photoDiskOk = false; }
+  function prunePhotoDisk() {
+    fs.promises.readdir(PHOTO_DIR).then(async (names) => {
+      const st = [];
+      for (const n of names) { try { const x = await fs.promises.stat(path.join(PHOTO_DIR, n)); st.push([n, x.size, x.atimeMs || x.mtimeMs]); } catch (e) {} }
+      let total = st.reduce((a, x) => a + x[1], 0);
+      if (total <= PHOTO_DISK_MAX) return;
+      st.sort((a, b) => a[2] - b[2]);
+      for (const [n, size] of st) { if (total <= PHOTO_DISK_MAX * 0.8) break; await fs.promises.unlink(path.join(PHOTO_DIR, n)).catch(() => {}); total -= size; }
+    }).catch(() => {});
+  }
+  async function loadPhoto(adId, idx, w, fmt = "jpeg") {
     const [rows] = await db.execute("SELECT photoId FROM ads WHERE id = ?", [adId]);
     const fileId = rows[0] ? photoList(rows[0])[idx] : null;
     if (!fileId || !axios) return null;
+    // fayl nomida rasm id'sining xeshi — e'lon rasmi almashtirilsa eski rasm berilmaydi
+    const diskFile = photoDiskOk ? path.join(PHOTO_DIR, `${adId}_${idx}_${w}_${crypto.createHash("sha1").update(fileId).digest("hex").slice(0, 10)}.${fmt === "webp" ? "webp" : "jpg"}`) : null;
+    if (diskFile) { try { return await fs.promises.readFile(diskFile); } catch (e) {} }
     await photoSlot();
     try {
       let resp;
@@ -621,7 +682,9 @@ function startWebApp(deps) {
       }
       let buf = Buffer.from(resp.data);
       if (sharp) {
-        try { buf = await sharp(buf).rotate().resize({ width: w, withoutEnlargement: true }).jpeg({ quality: 78 }).toBuffer(); } catch (e) {}
+        // WebP — JPEG'dan ~30% yengil, sifat bir xil (Telegram ichidagi brauzerlar qo'llaydi)
+        try { const im = sharp(buf).rotate().resize({ width: w, withoutEnlargement: true }); buf = await (fmt === "webp" ? im.webp({ quality: 72, effort: 3 }) : im.jpeg({ quality: 78, mozjpeg: true })).toBuffer(); } catch (e) {}
+        if (diskFile) fs.promises.writeFile(diskFile, buf).then(() => { if (++photoWrites % 100 === 0) prunePhotoDisk(); }).catch(() => {});
       }
       return buf;
     } finally { photoFree(); }
@@ -629,11 +692,12 @@ function startWebApp(deps) {
   async function handlePhoto(req, res, adId, idx, url) {
     if (url.searchParams.get("s") !== photoSig(adId)) { res.writeHead(403); return res.end(); }
     const w = [240, 480, 1080].includes(int(url.searchParams.get("w"))) ? int(url.searchParams.get("w")) : 480;
-    const key = `${adId}:${idx}:${w}`;
+    const fmt = /image\/webp/.test(String(req.headers.accept || "")) ? "webp" : "jpeg";
+    const key = `${adId}:${idx}:${w}:${fmt}`;
     let buf = photoCache.get(key);
     if (!buf) {
       let pr = photoInflight.get(key);
-      if (!pr) { pr = loadPhoto(adId, idx, w).finally(() => photoInflight.delete(key)); photoInflight.set(key, pr); }
+      if (!pr) { pr = loadPhoto(adId, idx, w, fmt).finally(() => photoInflight.delete(key)); photoInflight.set(key, pr); }
       try { buf = await pr; }
       catch (e) {
         photoErrLog(adId, e);
@@ -644,47 +708,63 @@ function startWebApp(deps) {
       photoCache.set(key, buf);
       if (photoCache.size > PHOTO_CACHE_MAX) photoCache.delete(photoCache.keys().next().value);
     }
-    res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=86400", "Content-Length": buf.length });
+    const isWebp = buf.length > 12 && buf.toString("ascii", 8, 12) === "WEBP";
+    res.writeHead(200, { "Content-Type": isWebp ? "image/webp" : "image/jpeg", "Cache-Control": "public, max-age=86400", Vary: "Accept", "Content-Length": buf.length });
     res.end(buf);
   }
 
   // ---------- Foydalanuvchi holati ----------
+  // ⚡ Obuna tekshiruvi keshi: Telegram'ga har ochilishda so'rov yuborilmaydi (faqat «obuna» natijasi, 10 daqiqa)
+  const subCache = new Map(); // userId -> vaqt
+  async function isSubscribed(uid) {
+    if (uid === ADMIN_ID) return true;
+    const t = subCache.get(uid);
+    if (t && Date.now() - t < 10 * 60 * 1000) return true;
+    try {
+      const member = await bot.api.getChatMember(deps.CHANNEL_ID, uid);
+      const ok = ["creator", "administrator", "member"].includes(member.status);
+      if (ok) { subCache.set(uid, Date.now()); if (subCache.size > 5000) subCache.delete(subCache.keys().next().value); }
+      else subCache.delete(uid);
+      return ok;
+    } catch (e) { return false; }
+  }
+  // ⚡ /api/me: bir-biriga bog'liq bo'lmagan so'rovlar parallel bajariladi (avval ~12 ta ketma-ket so'rov edi)
   async function handleMe(req, res, user, url) {
-    await db.execute("INSERT IGNORE INTO users (id, first_name, username) VALUES (?, ?, ?)", [
-      user.id, String(user.first_name || "").slice(0, 255), user.username ? `@${user.username}` : "",
-    ]).catch(() => {});
-
-    let subscribed = user.id === ADMIN_ID;
-    if (!subscribed) {
-      try {
-        const member = await bot.api.getChatMember(deps.CHANNEL_ID, user.id);
-        subscribed = ["creator", "administrator", "member"].includes(member.status);
-      } catch (e) {}
-    }
-    const check = subscribed ? await checkCanPostAd(user.id) : { ok: false, code: "not_subscribed", message: "Kanalimizga obuna bo'ling." };
-    const [[u]] = await db.execute("SELECT is_dealer, dealer_paused, dealer_name, dealer_phone, free_ups, app_seen_at, app_prev_seen, app_role, quiet_hours FROM users WHERE id = ?", [user.id]);
+    const [, subscribed] = await Promise.all([
+      db.execute("INSERT IGNORE INTO users (id, first_name, username) VALUES (?, ?, ?)", [
+        user.id, String(user.first_name || "").slice(0, 255), user.username ? `@${user.username}` : "",
+      ]).catch(() => {}),
+      isSubscribed(user.id),
+    ]);
+    const [check, [[u]], todayRow, [lastRows]] = await Promise.all([
+      subscribed ? checkCanPostAd(user.id) : { ok: false, code: "not_subscribed", message: "Kanalimizga obuna bo'ling." },
+      db.execute("SELECT is_dealer, dealer_paused, dealer_name, dealer_phone, free_ups, app_seen_at, app_prev_seen, app_role, quiet_hours FROM users WHERE id = ?", [user.id]),
+      db.execute("SELECT COUNT(*) AS c FROM ads WHERE status = 'active' AND created_at > NOW() - INTERVAL 24 HOUR").then(([[t]]) => t).catch(() => null),
+      db.execute("SELECT phone FROM ads WHERE userId = ? ORDER BY id DESC LIMIT 1", [user.id]),
+    ]);
     // 🆕 «Oxirgi kirganingizdan beri»: 30 daqiqadan ko'p tanaffusdan keyin yangi sessiya hisoblanadi
-    let since = null, firstVisit = false;
+    let since = null, firstVisit = false, seenQ;
     try {
       const seen = u?.app_seen_at ? new Date(u.app_seen_at) : null;
-      if (!seen) { firstVisit = true; await db.execute("UPDATE users SET app_seen_at = NOW() WHERE id = ?", [user.id]); }
-      else if (Date.now() - seen.getTime() > 30 * 60 * 1000) { since = seen; await db.execute("UPDATE users SET app_prev_seen = app_seen_at, app_seen_at = NOW() WHERE id = ?", [user.id]); }
-      else { since = u.app_prev_seen ? new Date(u.app_prev_seen) : null; await db.execute("UPDATE users SET app_seen_at = NOW() WHERE id = ?", [user.id]); }
+      if (!seen) { firstVisit = true; seenQ = db.execute("UPDATE users SET app_seen_at = NOW() WHERE id = ?", [user.id]); }
+      else if (Date.now() - seen.getTime() > 30 * 60 * 1000) { since = seen; seenQ = db.execute("UPDATE users SET app_prev_seen = app_seen_at, app_seen_at = NOW() WHERE id = ?", [user.id]); }
+      else { since = u.app_prev_seen ? new Date(u.app_prev_seen) : null; seenQ = db.execute("UPDATE users SET app_seen_at = NOW() WHERE id = ?", [user.id]); }
     } catch (e) {}
-    let newSince = null, todayCount = 0, activeCount = 0;
+    let newSince = null, activeCount = 0;
+    const todayCount = Number(todayRow?.c) || 0;
     try {
-      const [[t]] = await db.execute("SELECT COUNT(*) AS c FROM ads WHERE status = 'active' AND created_at > NOW() - INTERVAL 24 HOUR");
-      todayCount = Number(t?.c) || 0;
-      if (firstVisit || !u?.app_role) { const [[ac]] = await db.execute("SELECT COUNT(*) AS c FROM ads WHERE status = 'active'"); activeCount = Number(ac?.c) || 0; }
-      if (since && Date.now() - since.getTime() < 30 * 86400000) {
-        const [recent] = await db.execute("SELECT id, carDetails, model_id, price, year, transmission FROM ads WHERE status = 'active' AND created_at > ? ORDER BY id DESC LIMIT 150", [since]);
-        if (recent.length) {
-          const b = await priceBadges(recent);
-          newSince = { since: since.toISOString(), count: recent.length, cheap: recent.filter(r => (b.get(r.id) || {}).type === "cheap").length };
-        }
+      const [, ac, recent] = await Promise.all([
+        seenQ ? seenQ.catch(() => {}) : null,
+        firstVisit || !u?.app_role ? db.execute("SELECT COUNT(*) AS c FROM ads WHERE status = 'active'").then(([[r]]) => r) : null,
+        since && Date.now() - since.getTime() < 30 * 86400000
+          ? db.execute("SELECT id, carDetails, model_id, price, year, transmission FROM ads WHERE status = 'active' AND created_at > ? ORDER BY id DESC LIMIT 150", [since]).then(([r]) => r) : [],
+      ]);
+      activeCount = Number(ac?.c) || 0;
+      if (recent.length) {
+        const b = await priceBadges(recent);
+        newSince = { since: since.toISOString(), count: recent.length, cheap: recent.filter(r => (b.get(r.id) || {}).type === "cheap").length };
       }
     } catch (e) {}
-    const [lastRows] = await db.execute("SELECT phone FROM ads WHERE userId = ? ORDER BY id DESC LIMIT 1", [user.id]);
     if (url && url.searchParams.get("open") === "1") {
       // Qayerdan kelgani (kanal postidagi tugma) — reklama samarasini ko'rish uchun
       const src = String(url.searchParams.get("src") || "");
@@ -1932,17 +2012,33 @@ function startWebApp(deps) {
     let url;
     try { url = new URL(req.url, "http://localhost"); } catch (e) { res.writeHead(400); return res.end(); }
     const p = url.pathname;
+    res.__ae = req.headers["accept-encoding"]; res.__inm = req.headers["if-none-match"]; // sendJson uchun (siqish, 304)
+    // ⏱ Sekin javoblar logi: server 1,5 soniyadan ko'p o'ylansa — qaysi so'rov ekani ko'rinadi (daqiqasiga 1 ta qator)
+    if (p.startsWith("/api/") && !p.startsWith("/api/photo/")) {
+      const t0 = Date.now();
+      res.on("finish", () => { const ms = Date.now() - t0; if (ms > 1500 && Date.now() - slowLogAt > 60000) { slowLogAt = Date.now(); console.log(`⏱ Sekin javob: ${req.method} ${p} — ${ms} ms`); } });
+    }
 
     try {
-      if (req.method === "GET" && STATIC_FILES[p]) {
+      if ((req.method === "GET" || req.method === "HEAD") && STATIC_FILES[p]) {
         let file = path.join(STATIC_DIR, STATIC_FILES[p]);
         // Shriftlar webapp/fonts/ da bo'lmasa — loyiha ildizidagi fonts/ papkasidan ham qidiramiz
-        if (!fs.existsSync(file) && file.endsWith(".woff")) file = path.join(__dirname, STATIC_FILES[p]);
-        if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
-        const body = fs.readFileSync(file);
+        if (!staticCache.has(file) && !fs.existsSync(file) && file.endsWith(".woff")) file = path.join(__dirname, STATIC_FILES[p]);
+        if (!staticCache.has(file) && !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
         const ext = path.extname(file);
-        res.writeHead(200, { "Content-Type": STATIC_TYPES[ext], "Cache-Control": ext === ".woff" ? "public, max-age=2592000, immutable" : "no-cache" });
-        return res.end(body);
+        if (ext === ".html") {
+          // index.html: app.js / app.css havolalariga versiya qo'shiladi
+          const js = staticEntry(path.join(STATIC_DIR, "app.js")), css = staticEntry(path.join(STATIC_DIR, "app.css"));
+          const e = staticEntry(file, (html) => html
+            .replace(/(src=["'])(?:\.?\/)?app\.js(?:\?[^"']*)?(["'])/, `$1/app.js?v=${js.hash}$2`)
+            .replace(/(href=["'])(?:\.?\/)?app\.css(?:\?[^"']*)?(["'])/, `$1/app.css?v=${css.hash}$2`)
+            // asosiy shriftni oldindan yuklash (matn shrift almashib «sakramasin»)
+            .replace(/<link rel="stylesheet"/, '<link rel="preload" href="/fonts/onest.woff" as="font" type="font/woff" crossorigin><link rel="stylesheet"'));
+          return sendStatic(req, res, e, STATIC_TYPES[ext], "no-cache");
+        }
+        const e = staticEntry(file);
+        const versioned = url.searchParams.get("v") === e.hash;
+        return sendStatic(req, res, e, STATIC_TYPES[ext], ext === ".woff" || versioned ? "public, max-age=31536000, immutable" : "no-cache");
       }
       // 🏷 Marka logotiplari: webapp/brands/<marka>.png|svg|webp (siz yuklagan fayllar)
       const lg = req.method === "GET" && p.match(/^\/brands\/([a-z0-9-]{1,40})\.(png|svg|webp)$/);
@@ -1969,7 +2065,7 @@ function startWebApp(deps) {
           fx: deps.currency ? { rate: deps.currency.rate(), on: deps.currency.enabled() } : { rate: 0, on: false },
           catsOn: deps.catsOn ? deps.catsOn() : false,
           flags: deps.flags ? deps.flags() : {}, // ⚡ tez sotish, 💳 kredit, 📅 kalendar, 🛠 xizmatlar, 🏢 kabinet
-          rent: rentOn() ? { on: true, requests: !!(deps.rentRequestsOn && deps.rentRequestsOn()) } : { on: false } });
+          rent: rentOn() ? { on: true, requests: !!(deps.rentRequestsOn && deps.rentRequestsOn()) } : { on: false } }, { etag: true }); // ⚡ o'zgarmagan bo'lsa 304
       }
       const pm = req.method === "GET" && p.match(/^\/api\/photo\/(\d+)\/(\d)$/);
       if (pm) return await handlePhoto(req, res, int(pm[1]), int(pm[2]), url);
@@ -2003,6 +2099,8 @@ function startWebApp(deps) {
   });
 
   server.listen(PORT, () => {
+    // ⚡ app.js / app.css'ni oldindan siqib qo'yamiz — birinchi foydalanuvchi ham kutmasin
+    setTimeout(() => { for (const f of ["app.js", "app.css"]) { try { staticEntry(path.join(STATIC_DIR, f)); } catch (e) {} } }, 1500);
     console.log(`📱 Mini App serveri ishga tushdi: port ${PORT}${WEBAPP_URL ? ` (${WEBAPP_URL})` : ""}`);
   });
   return server;

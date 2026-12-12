@@ -201,6 +201,15 @@
       .catch(function () { return { ok: false, error: "Internet aloqasini tekshiring va qayta urinib ko'ring." }; })
       .then(function (j) { if (j && j.ok === false && j.maintenance === true) showMaintenance(j); return j; });
   }
+  // ⚡ Oldindan yuklash: ilova ochilayotganda (katalog va profil bilan bir vaqtda) bosh sahifa e'lonlari ham so'raladi —
+  //   sekin internetda bitta to'liq «so'rov–javob» aylanishi tejaladi. Faqat aynan shu manzil so'ralsa ishlatiladi.
+  var prefetched = {};
+  function apiPre(path) {
+    var p = prefetched[path];
+    if (p) { delete prefetched[path]; return p; }
+    return api(path);
+  }
+  function prefetch(path) { if (!prefetched[path]) prefetched[path] = api(path); }
   // 🛠 Texnik ishlar: ilova ishlayotgan paytda yoqilsa ham shu ekran chiqadi
   var maintMode = null;
   function showMaintenance(j) {
@@ -839,7 +848,7 @@
       var seq = market.seq = (market.seq || 0) + 1; // qidiruv tez o'zgarsa — faqat oxirgi so'rov javobi chiqadi
       market.loading = true;
       if (page === 1 && !market.items.length) { footer.innerHTML = ""; footer.appendChild(skeletonCards(4)); }
-      Promise.all([api("/api/ads?" + marketParams(page)), page === 1 ? loadSalonAds() : null]).then(function (res) {
+      Promise.all([apiPre("/api/ads?" + marketParams(page)), page === 1 ? loadSalonAds() : null]).then(function (res) {
         var r = res[0];
         if (seq !== market.seq) return;
         if (page === 1) renderStrip();
@@ -4691,6 +4700,11 @@
     }
     var mePath = openLogged ? "/api/me" : "/api/me?open=1" + (startParam ? "&src=" + encodeURIComponent(startParam) : "");
     openLogged = true;
+    // Bosh sahifadan ochilayotgan bo'lsa — e'lonlar ro'yxatini ham hozirdan so'raymiz
+    var h0 = location.hash.slice(1);
+    if (!startParam && (!h0 || h0 === "/" || h0.charAt(0) !== "/") && market && market.f && !market.items.length) {
+      try { prefetch("/api/ads?" + marketParams(1)); loadSalonAds(); } catch (e) {}
+    }
     Promise.all([api("/api/catalog"), api(mePath)]).then(function (res) {
       var c = res[0], m = res[1];
       if (m && m.ok === false && m.maintenance === true) { showMaintenance(m); return; }
