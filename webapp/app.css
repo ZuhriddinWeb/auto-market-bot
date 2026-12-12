@@ -1304,3 +1304,7 @@ button.rcal-d { cursor: pointer; }
 .group .nas-form > .nas-note, .group .nas-form > .nas-calc, .group .nas-form > .rent-sub, .group .rent-form > .rent-sub, .group .rent-form > .rent-cur { margin-left: 16px; margin-right: 16px; }
 .group .nas-form > .nas-note { margin-top: 14px; }
 .group .nas-form > .rent-sub, .group .rent-form > .rent-sub { margin-top: 0; padding: 18px 0 2px; border-top: 1px solid var(--line); font-size: 14.5px; }
+/* Maydon ichida: kiritish oynasi va tugmalar (chip) bir-biriga yopishmasin */
+.field > .input-suffix + .chips, .field > .input + .chips, .field > .chips + .input-suffix, .field > .chips + .input, .field > .chips + .chips,
+.field .chip-group + .input-suffix, .field .input-suffix + .chip-group { margin-top: 10px; }
+.field > .chips + .help, .field > .input-suffix + .help { margin-top: 8px; }
