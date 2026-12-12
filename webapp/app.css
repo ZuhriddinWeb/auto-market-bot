@@ -1140,7 +1140,7 @@ button.ap-kpi { cursor: pointer; }
 .actionbar-in:has(.rent-req) .call-t small { display: none; }
 
 /* ☎️ 2-raqam */
-.add-phone2 { background: none; border: 0; color: var(--accent); font: 600 14px var(--font); padding: 4px 0 10px; cursor: pointer; }
+.add-phone2 { background: none; border: 0; color: var(--accent); font: 600 14px var(--font); padding: 4px 16px 14px; cursor: pointer; }
 
 /* 🎁 Do'st taklif qilish */
 .ref-hero { text-align: center; padding: 18px 8px 6px; }
@@ -1274,3 +1274,33 @@ button.rcal-d { cursor: pointer; }
 .nas-sched td { padding: 7px 2px; border-bottom: 1px solid var(--line); }
 .nas-sched td:last-child { text-align: right; font-weight: 600; }
 .cross-cat { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; } .cross-cat .help { margin: 0 4px 0 0; }
+
+/* ↔️ Markalar — bitta suriladigan qator */
+.brand-head { display: flex; align-items: baseline; justify-content: space-between; margin: 10px 2px 2px; }
+.brand-head b { font: 700 15px/1.2 var(--display); color: var(--ink); }
+.brand-head .link { border: 0; background: none; color: var(--brand); font: 600 13px/1 inherit; font-family: inherit; padding: 6px 0 6px 10px; cursor: pointer; }
+.brand-scroll { position: relative; margin: 0 -16px 4px; }
+.brand-scroll::before, .brand-scroll::after { content: ""; position: absolute; top: 0; bottom: 6px; width: 28px; pointer-events: none; z-index: 1; transition: opacity .2s; }
+.brand-scroll::before { left: 0; background: linear-gradient(90deg, var(--bg), transparent); }
+.brand-scroll::after { right: 0; background: linear-gradient(270deg, var(--bg), transparent); }
+.brand-scroll.at-start::before, .brand-scroll.at-end::after { opacity: 0; }
+.brand-tiles.row { display: flex; grid-template-columns: none; gap: 8px; margin: 0; padding: 2px 16px 6px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.brand-tiles.row::-webkit-scrollbar { display: none; }
+/* 4,6 ta ko'rinadi — oxirgisi yarim kesilib, yonda yana borligini ko'rsatadi */
+.brand-tiles.row .bt { flex: 0 0 calc((100% - 32px - 8px * 4) / 4.4); scroll-snap-align: start; scroll-margin-left: 16px; }
+
+/* 💱 Valyuta tugmasi — hamma joyda bir xil (sotuv, nasiya, ijara, tahrirlash) */
+.cur-tg { display: inline-flex; flex: none; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 3px; }
+.cur-tg button { border: 0; background: none; min-width: 52px; height: 32px; padding: 0 12px; border-radius: 9px; font: 700 14px/1 var(--font); color: var(--ink-2); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: background .15s, color .15s, box-shadow .15s; -webkit-tap-highlight-color: transparent; }
+.cur-tg button.on { background: var(--brand); color: #fff; box-shadow: 0 2px 8px color-mix(in srgb, var(--brand) 35%, transparent); }
+.cur-tg button:not(.on):active { background: var(--surface); }
+.cur-tg button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+/* Sarlavha + valyuta bir qatorda */
+.label-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; min-height: 40px; }
+.label-row .label { margin: 0; }
+.field.cur-field { padding-bottom: 6px; }
+.rent-hint { margin: -2px 0 10px; }
+/* Nasiya / ijara ichidagi sarlavha va izohlar — maydonlar bilan bir xil chetdan (16px) */
+.group .nas-form > .nas-note, .group .nas-form > .nas-calc, .group .nas-form > .rent-sub, .group .rent-form > .rent-sub, .group .rent-form > .rent-cur { margin-left: 16px; margin-right: 16px; }
+.group .nas-form > .nas-note { margin-top: 14px; }
+.group .nas-form > .rent-sub, .group .rent-form > .rent-sub { margin-top: 0; padding: 18px 0 2px; border-top: 1px solid var(--line); font-size: 14.5px; }

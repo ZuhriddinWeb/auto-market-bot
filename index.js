@@ -3169,6 +3169,7 @@ AUTO_POSTS.push({ key: "rent", group: "tizim", btn: "Ijara e'lonlari", title: "�
 AUTO_POSTS.push({ key: "rent_requests", group: "tizim", btn: "Ijaraga so'rov tugmasi", title: "🔑 Ijara postida «Ijaraga so'rov»: sana va kunni tanlab egasiga yuboradi, rozi bo'lsa raqamlar almashadi", when: "ijara postida" });
 AUTO_POSTS.push({ key: "nasiya_deal", group: "tizim", btn: "«Nasiyaga beraman» bo'limi", title: "💳 E'lon berishda «Sotaman | Nasiyaga | Ijaraga»: naqd/nasiya narxi, boshlang'ich, muddat (60 oygacha), shartlar. Bozorda «Nasiyaga» filtri", when: "e'lon berishda" });
 AUTO_POSTS.push({ key: "rent_calendar", group: "tizim", btn: "Ijara kalendari", title: "📅 Ijara e'lonida band kunlar kalendari: egasi kunlarni belgilaydi, qabul qilingan so'rovlar o'zi band bo'ladi, band kunlarga so'rov yuborib bo'lmaydi", when: "ijara e'lonida" });
+AUTO_POSTS.push({ key: "brand_row", group: "tizim", btn: "Markalar bir qatorda (suriladi)", title: "↔️ Ilova bosh sahifasida markalar 2 qator to'r o'rniga bitta suriladigan qatorda — pastda ko'proq e'lon ko'rinadi. O'chirilsa — eski 2 qatorli ko'rinish", when: "ilova bosh sahifasi" });
 AUTO_POSTS.push({ key: "credit_calc", group: "tizim", btn: "E'londa kredit kalkulyatori", title: "💳 Sotuv e'lonida «Kredit / bo'lib to'lash: oyiga qancha?» hisobi (foiz: /kredit buyrug'i bilan)", when: "e'lon sahifasida" });
 AUTO_POSTS.push({ key: "rent_remind", group: "tizim", btn: "Ijara: «hali bo'shmi?» eslatma", title: "🔔 Ijara e'loni egasiga haftada bir marta «mashina hali bo'shmi?» — 🟢 Bo'sh / 🔴 Band", when: "har 7 kunda" });
 AUTO_POSTS.push({ key: "categories", group: "tizim", btn: "Toifalar (yengil/yuk/maxsus)", title: "🚚 E'lon berishda toifa: yengil avtomobil, yuk mashinasi, maxsus texnika. Bozorda toifa filtri", when: "e'lon berishda va bozorda" });
@@ -9477,7 +9478,7 @@ dbReady.finally(async () => {
       // Bot ham, Mini App ham aynan shu funksiyalarni chaqiradi:
       checkCanPostAd, submitNewAdToAdmin, sanitizeText, normalizePhone, parseAdPrice, currency: CUR, catsOn: () => catsOn(),
       referral, quickSell, services, RENT, rentSvc, NAS, nasOn: () => nasOn(),
-      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), cabinet: isAutoOn("dealer_cabinet") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"),
+      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"),
       requestSoldToAdmin, changeAdPrice, submitAdEditToAdmin, submitVipRequest, useFreeUp,
       estimateCarPrice, market, submitDealerApplication, getSalonAdStatus, submitSalonAd, getReferralInfo,
       logUserAction, getAdVotes,

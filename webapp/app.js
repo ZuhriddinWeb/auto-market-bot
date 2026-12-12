@@ -344,6 +344,8 @@
     refs["f_" + key] = f;
     return f;
   }
+  // 💱 Bir xil ko'rinish: sarlavha chapda, valyuta tugmasi o'ngda (sotuv, nasiya, ijara — hammasida bir xil)
+  function labelRow(text, sw, id) { return h("div", { class: "label-row" }, [h("span", { class: "label", id: id || null, text: text }), sw]); }
   function setError(refs, key, msg) {
     var f = refs["f_" + key];
     if (!f) return;
@@ -633,11 +635,35 @@
       extras.innerHTML = "";
       var crit = hasCriteria();
       if (!crit) {
-        // Markalar
-        var bl = brandsFor(market.f.cat).slice(0, 9);
-        extras.appendChild(h("div", { class: "brand-tiles", role: "group", "aria-label": "Marka" }, bl.map(function (b) {
+        // Markalar: ↔️ bitta suriladigan qator (admin: «Markalar bir qatorda») yoki eski 2 qatorli to'r
+        var row = flag("brandRow");
+        var bl = brandsFor(market.f.cat).slice(0, row ? 16 : 9);
+        var tiles = bl.map(function (b) {
           return h("button", { type: "button", class: "bt", onclick: function () { haptic("select"); market.f.brandId = b.id; market.f.modelId = null; refreshAll(); } }, [brandMark(b), h("span", { text: b.name })]);
-        }).concat([h("button", { type: "button", class: "bt more", onclick: openBrands }, [h("i", { text: "+" }), h("span", { text: "Hammasi" })])])));
+        }).concat([h("button", { type: "button", class: "bt more", onclick: openBrands }, [h("i", { text: "+" }), h("span", { text: "Hammasi" })])]);
+        if (!row) extras.appendChild(h("div", { class: "brand-tiles", role: "group", "aria-label": "Marka" }, tiles));
+        else {
+          // Surilishini bildiruvchi belgilar: sarlavha yonida «Barchasi →», o'ng chetda soya va oxirgi marka yarim ko'rinadi,
+          // birinchi 2 marta ochilganda qator o'zi biroz surilib qaytadi
+          var track = h("div", { class: "brand-tiles row", role: "group", "aria-label": "Marka (yonga suriladi)" }, tiles);
+          var wrap = h("div", { class: "brand-scroll" }, [track]);
+          var upd = function () { wrap.classList.toggle("at-start", track.scrollLeft < 8); wrap.classList.toggle("at-end", track.scrollLeft + track.clientWidth >= track.scrollWidth - 8); };
+          track.addEventListener("scroll", upd, { passive: true });
+          extras.appendChild(h("div", { class: "brand-head" }, [
+            h("b", { text: "Markalar" }),
+            h("button", { type: "button", class: "link", onclick: openBrands, text: "Barchasi (" + brandsFor(market.f.cat).length + ") →" }),
+          ]));
+          extras.appendChild(wrap);
+          setTimeout(function () {
+            upd();
+            var n = 0; try { n = Number(localStorage.getItem("ab_brand_nudge") || 0); } catch (e) {}
+            var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            if (n < 2 && !reduce && track.scrollWidth > track.clientWidth + 20) {
+              try { localStorage.setItem("ab_brand_nudge", String(n + 1)); } catch (e) {}
+              setTimeout(function () { track.scrollTo({ left: 70, behavior: "smooth" }); setTimeout(function () { track.scrollTo({ left: 0, behavior: "smooth" }); }, 650); }, 600);
+            }
+          }, 0);
+        }
         // Oxirgi kirganingizdan beri
         var ns = me && me.newSince;
         if (ns && ns.count && !market.nsHidden && market.f.dealType !== "rent") {
@@ -1588,6 +1614,7 @@
           if ((S.currency || "USD") === c[0]) return;
           haptic("select"); S.currency = c[0]; S.price = "";
           refs.priceInp.value = ""; refs.priceInp.placeholder = c[0] === "UZS" ? "Masalan: 127 000 000" : "Masalan: 8500"; refs.priceInp.maxLength = c[0] === "UZS" ? 15 : 7;
+          if (refs.priceSfx) refs.priceSfx.textContent = c[1];
           [].forEach.call(box.children, function (b) { var on = b.textContent === c[1]; b.className = on ? "on" : ""; b.setAttribute("aria-pressed", on ? "true" : "false"); });
           setError(refs, "price", ""); renderFx(); if (hintData) renderHint(); updateSign(); touched(); refs.priceInp.focus();
         } }));
@@ -1767,7 +1794,11 @@
     // --- Narx va aloqa ---
     app.appendChild(secTitle(3, "Narx va aloqa"));
     refs.saleBox = h("div", null, [
-      field(refs, "price", "Narxi", h("div", { class: "input-suffix cur-wrap" }, [(refs.priceInp = inp("price", { inputmode: "numeric", placeholder: S.currency === "UZS" ? "Masalan: 127 000 000" : "Masalan: 8500", maxlength: S.currency === "UZS" ? "15" : "7", autocomplete: "off" })), curToggle()])),
+      (function () {
+        var f = field(refs, "price", null, h("div", { class: "input-suffix" }, [(refs.priceInp = inp("price", { inputmode: "numeric", placeholder: S.currency === "UZS" ? "Masalan: 127 000 000" : "Masalan: 8500", maxlength: S.currency === "UZS" ? "15" : "7", autocomplete: "off" })), (refs.priceSfx = h("span", { text: S.currency === "UZS" ? "so'm" : "$" }))]));
+        f.insertBefore(labelRow("Narxi", curToggle(), "lbl-price"), f.firstChild);
+        return f;
+      })(),
       (refs.fx = h("div", { class: "fx-hint", hidden: true, "aria-live": "polite" })),
       (refs.hint = h("div", { class: "price-hint", hidden: true, "aria-live": "polite" })),
     ]);
@@ -1937,7 +1968,7 @@
       var box = refs.nasBox; if (!box) return; box.innerHTML = "";
       var N = S.nas, cur = N.cur, sfx = cur === "UZS" ? "so'm" : "$";
       var curBox = h("span", { class: "cur-tg", role: "group", "aria-label": "Valyuta" });
-      if (catalog.fx && catalog.fx.on) [["UZS", "so'm"], ["USD", "$"]].forEach(function (c) {
+      if (catalog.fx && catalog.fx.on) [["USD", "$"], ["UZS", "so'm"]].forEach(function (c) {
         curBox.appendChild(h("button", { type: "button", class: cur === c[0] ? "on" : "", "aria-pressed": cur === c[0] ? "true" : "false", text: c[1], onclick: function () { if (N.cur === c[0]) return; N.cur = c[0]; N.cash = N.total = N.down = N.monthly = ""; haptic("select"); renderNas(); updateSign(); touched(); } }));
       });
       var calc = h("div", { class: "nas-calc", "aria-live": "polite" }), dHint = h("p", { class: "help" }), uHint = h("p", { class: "help" });
@@ -1960,7 +1991,7 @@
         return el;
       }
       box.appendChild(h("div", { class: "nas-note" }, [h("b", { text: "ℹ️ Narxlar va boshlang'ich to'lov majburiy emas" }), h("span", { text: "Naqd narx yoki nasiyadagi narxdan kamida bittasini yozing — qolganini xaridor bilan kelishasiz. Bozor narxi naqd narx bilan solishtiriladi." })]));
-      box.appendChild(h("div", { class: "rent-cur" }, [h("span", { class: "help", text: "Valyuta" }), curBox]));
+      if (curBox.children.length) box.appendChild(h("div", { class: "field cur-field" }, [labelRow("Narxlar qaysi valyutada?", curBox)]));
       box.appendChild(field(refs, "nas", "Naqd narxi (ixtiyoriy)", h("div", { class: "input-suffix" }, [moneyInput("cash", cur === "UZS" ? "Masalan: 118 000 000" : "Masalan: 9000", "Naqd narxi"), h("span", { text: sfx })]), "Bir yo'la to'lansa — shu narx."));
       box.appendChild(h("div", { class: "field" }, [h("span", { class: "label", text: "Nasiyadagi umumiy narxi (ixtiyoriy)" }), h("div", { class: "input-suffix" }, [moneyInput("total", cur === "UZS" ? "Masalan: 127 000 000" : "Masalan: 9800", "Nasiyadagi umumiy narxi"), h("span", { text: sfx })]), uHint]));
       var downInp = moneyInput("down", cur === "UZS" ? "Masalan: 38 000 000" : "Masalan: 3000", "Boshlang'ich to'lov");
@@ -2017,7 +2048,7 @@
       var pers = cat === "truck" ? ["hour", "trip", "day", "month"] : cat === "special" ? ["hour", "shift", "day", "month"] : ["day", "week", "month"];
       var ro = function (obj, key, items, cb) { return chipGroup(null, function () { return items; }, function (it) { return obj[key] === it.id; }, function (it) { obj[key] = obj[key] === it.id && it.toggle ? (typeof it.id === "number" ? 0 : "") : it.id; touched(); if (cb) cb(); renderRent(); }); };
       var curBox = h("span", { class: "cur-tg", role: "group", "aria-label": "Valyuta" });
-      if (catalog.fx && catalog.fx.on) [["UZS", "so'm"], ["USD", "$"]].forEach(function (c) {
+      if (catalog.fx && catalog.fx.on) [["USD", "$"], ["UZS", "so'm"]].forEach(function (c) {
         curBox.appendChild(h("button", { type: "button", class: r.cur === c[0] ? "on" : "", "aria-pressed": r.cur === c[0] ? "true" : "false", text: c[1], onclick: function () { if (r.cur === c[0]) return; r.cur = c[0]; r.prices = {}; r.deposit = ""; r.kmExtra = ""; haptic("select"); renderRent(); updateSign(); } }));
       });
       var priceRows = pers.map(function (k) {
@@ -2035,7 +2066,11 @@
       var kx = h("div", { class: "input-suffix", hidden: !digits(r.km) }, [kxIn, h("span", { text: (r.cur === "UZS" ? "so'm" : "$") + " / ortiq km" })]);
       var exp = h("input", { class: "input", inputmode: "numeric", placeholder: "Masalan: 2", maxlength: "2", "aria-label": "Haydovchilik staji" });
       exp.value = r.req.exp || ""; exp.addEventListener("input", function () { r.req.exp = exp.value; touched(); });
-      box.appendChild(field(refs, "rent", "Ijara narxi", h("div", null, [h("div", { class: "rent-cur" }, [h("span", { class: "help", text: "Bir yoki bir nechta muddat uchun yozing" }), curBox]), h("div", { class: "rent-prs" }, priceRows)])));
+      (function () {
+        var f = field(refs, "rent", null, h("div", null, [h("p", { class: "help rent-hint", text: "Bir yoki bir nechta muddat uchun yozing" }), h("div", { class: "rent-prs" }, priceRows)]));
+        f.insertBefore(labelRow("Ijara narxi", curBox.children.length ? curBox : null, "lbl-rent"), f.firstChild);
+        box.appendChild(f);
+      })();
       box.appendChild(field(refs, "r_driver", "Haydovchi", ro(r, "driver", [{ id: "no", name: "🚗 Haydovchisiz" }, { id: "yes", name: "🧑‍✈️ Haydovchi bilan" }, { id: "both", name: "🔁 Ikkalasi ham" }])));
       box.appendChild(field(refs, "r_dep", "Zalog (depozit)", h("div", null, [h("div", { class: "input-suffix" }, [dep, h("span", { text: r.cur === "UZS" ? "so'm" : "$" })]), h("div", { class: "chips" }, [h("button", { type: "button", class: "chip", "aria-pressed": digits(r.deposit) ? "false" : "true", text: "Zalogsiz", onclick: function () { r.deposit = ""; renderRent(); } })])]), "Ijara tugagach qaytariladigan summa"));
       box.appendChild(field(refs, "r_min", "Eng kam muddat", ro(r, "minDays", [{ id: 0, name: "Cheklovsiz" }, { id: 1, name: "1 kun" }, { id: 2, name: "2 kun" }, { id: 3, name: "3 kun" }, { id: 7, name: "1 hafta" }, { id: 30, name: "1 oy" }])));
