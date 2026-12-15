@@ -1076,6 +1076,11 @@ function paidSalonOn() { return botSettings.get("paid:salon") !== "0"; }
 // Salon reklamasi tariflari
 // Salon reklamasi tariflari: channel — kanalga post, app — ilovada N kun (bozor tepasi va e'lonlar orasida)
 function salonAppDays() { const v = parseInt(botSettings.get("days:salon_app"), 10); return Number.isFinite(v) && v >= 1 && v <= 90 ? v : 7; }
+// 📐 Salon reklamasi talablari — bot va ilova bir xil ko'rsatadi va tekshiradi.
+//   Telegram rasm/video izohi 1024 belgidan oshmasligi kerak: sarlavha+imzo ~110, salon nomi ≤40 →
+//   matn 650 + manzil 120 + telefon 60 = kanaldagi post doim sig'adi.
+const SALON_LIMITS = { text: 650, textMin: 10, location: 120, phone: 60, preview: 100, videoMb: 49, videoSec: 60 };
+const SALON_MEDIA_TIP = "gorizontal 16:9, kamida 1280×720 px; muhim yozuv va logotip markazda bo'lsin (ilovada chetlari kesilishi mumkin)";
 const SALON_PLANS = {
   single: { title: "📢 Kanal: 1 post", priceKey: "salon_single", channel: true },
   app: { get title() { return `📱 Ilova: ${salonAppDays()} kun`; }, priceKey: "salon_app", app: true },
@@ -1675,16 +1680,19 @@ function statusDecor(st) {
   if (st.drop) rib.push({ text: "▼ NARXI TUSHDI", bg: C.drop });
   if (st.rent) rib.unshift({ text: "IJARA", bg: "#6d3fd6" });
   if (st.nas) rib.unshift({ text: "NASIYA", bg: "#ea580c" });
-  if (st.rent === "busy") rib.push({ text: "● BAND", bg: "#d92d20" });
-  return { sold: !!st.sold, ribbons: rib, frame: st.prem === "premium" ? C.gold : st.prem === "vip" ? C.vip : null };
+  // 🔑 Ijaraga berilgan (band): «SOTILDI» kabi muhr — «IJARAGA BERILDI», rasm kulrang (admin: «IJARAGA BERILDI muhri»)
+  const rented = st.rent === "busy" && !st.sold && isAutoOn("rent_stamp");
+  if (st.rent === "busy" && !rented) rib.push({ text: "● BAND", bg: "#d92d20" });
+  return { sold: !!st.sold || rented, stamp: rented ? "rent" : "sold", ribbons: rib, frame: st.prem === "premium" ? C.gold : st.prem === "vip" ? C.vip : null };
 }
 // 🪪 «E'lon kartochkasi»: tepada rasmlar (ko'pi bilan 4 ta), pastda oq panel — nomi, narxi, bozor belgisi, viloyat raqami
 async function createCardImage(buffers, badgeInfo, look) {
   const ad = look.ad, st = look.state || {};
   const slots = POSTCARD.cardSlots(Math.min(buffers.length, 4));
+  const gray = statusDecor(st).sold; // sotilgan yoki ijaraga berilgan
   const composites = await Promise.all(slots.map(async (sl, i) => {
     let img = sharp(buffers[i]).resize(sl.width, sl.height, { fit: "cover" });
-    if (st.sold) img = img.grayscale().modulate({ brightness: 0.85 });
+    if (gray) img = img.grayscale().modulate({ brightness: 0.85 });
     return { input: await img.toBuffer(), left: sl.left, top: sl.top };
   }));
   const price = parseInt(String(ad.price).replace(/\D/g, ""), 10) || 0, old = parseInt(String(ad.old_price || "").replace(/\D/g, ""), 10) || 0;
@@ -1701,7 +1709,7 @@ async function createCardImage(buffers, badgeInfo, look) {
     title: ad.carDetails || "", specs: [ad.year, mileageTxt(ad), capacityTxt(ad), ad.transmission, ad.fuel].filter((x) => x && x !== "—").join(" · "),
     // 💱 so'mda: rasmda qisqa ko'rinish «127 mln so'm»
     price: isRentAd(ad) ? RENT.short(ad) : ad.price_uzs ? CUR.fmtUzs(ad.price_uzs, true) : `${spNum(price)}$`, oldPrice: st.drop && old > price ? (ad.price_uzs ? CUR.fmtUzs(CUR.toUzs(old), true) : `${spNum(old)}$`) : null, badge, region: ad.region,
-    extra: buffers.length > 4 ? buffers.length - 4 : 0, sold: dec.sold, ribbons: dec.ribbons, frame: dec.frame, channel: CHANNEL_USER,
+    extra: buffers.length > 4 ? buffers.length - 4 : 0, sold: dec.sold, stamp: dec.stamp, ribbons: dec.ribbons, frame: dec.frame, channel: CHANNEL_USER,
   });
   composites.push({ input: Buffer.from(svg), left: 0, top: 0 });
   const out = path.join(__dirname, `collage_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`);
@@ -1734,7 +1742,7 @@ async function createCardImage2(buffers, badgeInfo, look) {
     title: ad.carDetails || "", year: ad.year, mileage: mileageTxt(ad), trans: ad.transmission, fuel: ad.fuel, capacity: capacityTxt(ad), hoursMode: adCat(ad) === "special",
     price: isRentAd(ad) ? RENT.short(ad) : ad.price_uzs ? CUR.fmtUzs(ad.price_uzs, true) : `${spNum(price)}$`,
     oldPrice: st.drop && old > price ? (ad.price_uzs ? CUR.fmtUzs(CUR.toUzs(old), true) : `${spNum(old)}$`) : null,
-    badge, region: ad.region, extra: 0, sold: dec.sold, ribbons: dec.ribbons, frame: dec.frame, channel: CHANNEL_USER, id: ad.id, meter,
+    badge, region: ad.region, extra: 0, sold: dec.sold, stamp: dec.stamp, isRent: !!st.rent, ribbons: dec.ribbons, frame: dec.frame, channel: CHANNEL_USER, id: ad.id, meter,
   };
   const L = look.style === "p" ? POSTCARD2.premium : look.style === "m" ? POSTCARD2.meterCard : POSTCARD2.brandFrame;
   const shown = L === POSTCARD2.premium ? 4 : 3;
@@ -1826,7 +1834,7 @@ async function createCollage(photoUrls, badgeInfo = null, look = null) {
     buffers.map(async (buf, i) => {
       const param = layoutParams[i];
       let img = sharp(buf).resize(param.width, param.height, { fit: "cover" });
-      if (st.sold) img = img.grayscale().modulate({ brightness: 0.85 });
+      if (statusDecor(st).sold) img = img.grayscale().modulate({ brightness: 0.85 });
       const resized = await img.toBuffer();
       return { input: resized, top: param.top, left: param.left };
     })
@@ -1837,7 +1845,7 @@ async function createCollage(photoUrls, badgeInfo = null, look = null) {
   // Narx belgisi (o'ng yuqori burchak): «BOZORDAN N% ARZON» / «BOZOR NARXIDA»
   if (badgeInfo && badgeInfo.text && !st.sold) composites.push({ input: Buffer.from(CHART_LIB.priceBadgeSvg(canvasWidth, canvasHeight, badgeInfo)), top: 0, left: 0 });
   // Holat belgilari: SOTILDI muhri, «NARXI TUSHDI» / «PREMIUM» lentalari, ramka
-  if (st.sold || st.drop || st.prem) composites.push({ input: Buffer.from(POSTCARD.classicOverlaySvg(canvasWidth, canvasHeight, statusDecor(st))), top: 0, left: 0 });
+  if (st.sold || st.drop || st.prem || st.rent === "busy") composites.push({ input: Buffer.from(POSTCARD.classicOverlaySvg(canvasWidth, canvasHeight, statusDecor(st))), top: 0, left: 0 });
   const collagePath = path.join(__dirname, `collage_${Date.now()}.jpg`);
   
   await sharp({
@@ -2006,7 +2014,7 @@ const NAS = require("./nasiya").createNasiya({ CUR });
 const isNasAd = (ad) => !!ad && !!ad.nasiya_json && ad.deal_type !== "rent";
 const nasOn = () => isAutoOn("nasiya_deal");
 // 🔑 Ijara (rent.js): deal_type = 'rent' e'lonlar
-const RENT = require("./rent").createRent({ CUR });
+const RENT = require("./rent").createRent({ CUR, hidePhoneOn: () => isAutoOn("rent_hide_phone") });
 const isRentAd = (ad) => !!ad && ad.deal_type === "rent";
 const rentOn = () => isAutoOn("rent");
 // Sotuv statistikasi (bozor narxi, TOP-3, hisobotlar) faqat sotuv e'lonlaridan
@@ -2787,7 +2795,20 @@ async function getSalonCredits(userId) {
   return Number(u && u.salon_credits) || 0;
 }
 // plan: "single" | "pack5" | "pin" (chek bilan) yoki "credit" (paketdan, chek kerak emas). Bepul rejimda — "free".
+// 📐 Rasm/video o'lchami bo'yicha maslahatlar (bot va ilova uchun bir xil)
+function salonMediaWarnings({ w, h, sec = 0, mb = 0, video = false }) {
+  const out = [];
+  if (w && h) {
+    if (h > w) out.push(`${video ? "Video" : "Rasm"} tik (vertikal, ${w}×${h}) — ilovada tepa va pasti kesiladi. Gorizontal 16:9 tavsiya etiladi.`);
+    else if (w / h < 1.45) out.push(`${video ? "Video" : "Rasm"} kvadratga yaqin (${w}×${h}) — ilovada tepa va pasti biroz kesiladi. 16:9 eng yaxshi.`);
+    if (Math.max(w, h) < 1000) out.push(`O'lcham kichik (${w}×${h}) — xira ko'rinishi mumkin. Kamida 1280×720 px tavsiya etiladi.`);
+  }
+  if (video && sec > SALON_LIMITS.videoSec) out.push(`Video uzun (${sec} soniya) — ${SALON_LIMITS.videoSec} soniyagacha bo'lsa, oxirigacha ko'rishadi.`);
+  if (video && mb > SALON_LIMITS.videoMb) out.push(`Video hajmi katta (${Math.round(mb)} MB) — ${SALON_LIMITS.videoMb} MB gacha bo'lsin.`);
+  return out;
+}
 async function submitSalonAd({ userId, adText, mediaType, mediaId, thumbId = null, location, phone, plan = null, receiptId = null }) {
+  adText = String(adText || "").slice(0, SALON_LIMITS.text); location = String(location || "").slice(0, SALON_LIMITS.location); phone = String(phone || "").slice(0, SALON_LIMITS.phone);
   const st = await getSalonAdStatus(userId);
   if (!st.ok) return { ok: false, code: st.code, error: st.error };
   let price = null;
@@ -3015,6 +3036,7 @@ const AUTO_POSTS = [
   { key: "offers", group: "sotuvchi", btn: "Narx taklif qilish", title: "💬 «Narx taklif qilish» (xaridor → sotuvchi)", when: "ilovadagi e'lon sahifasida; admin e'lonlarida chiqmaydi" },
   { key: "reaction_notify", group: "sotuvchi", btn: "Kanaldagi baho natijasi", title: "📊 «N kishi 🔥 arzon / 🤔 qimmat dedi»", when: "3, 10, 25… kishi baho berganda" },
   { key: "st_sold", group: "post", btn: "SOTILDI muhri", title: "🔴 Sotilganda rasmga «SOTILDI» muhri (rasm kulrang)", when: "admin sotildi deb belgilaganda" },
+  { key: "rent_stamp", group: "post", btn: "IJARAGA BERILDI muhri", title: "🔑 Ijara mashinasi «🔴 Band» bo'lsa — rasmga «IJARAGA BERILDI» muhri (rasm kulrang), matnda «IJARAGA BERILDI». Bo'shaganda o'zi qaytadi", when: "egasi «Band» qilganda" },
   { key: "st_drop", group: "post", btn: "Narxi tushdi belgisi", title: "📉 Narxi tushganda rasm yangilanadi (eski narx chiziladi)", when: "sotuvchi narxni tushirganda" },
   { key: "st_premium", group: "post", btn: "Premium/VIP ramka", title: "⭐ Premium — oltin, VIP — binafsha ramka va belgi", when: "status yoqilganda / tugaganda" },
   { key: "btn_offer", group: "post", btn: "«Narx taklif» tugmasi", title: "💬 «Narx taklif» tugmasi", when: "kartochka va yangi matn ko'rinishida" },
@@ -3036,8 +3058,9 @@ const AUTO_GROUPS = [
   ["tizim", "⚙️ <b>Kanal tizimi va moderatsiya</b>"],
 ];
 // Bot xabari 4096 belgidan oshmasligi uchun bo'limlar sahifalarga bo'lingan
-const AUTO_PAGES = [["kanal", "voqea"], ["post", "sotuvchi"], ["yangi", "tizim"]];
-const AUTO_PAGE_NAMES = ["📢 Kanal", "📝 Post · 👤 Sotuvchi", "🆕 Yangi · ⚙️ Tizim"];
+// Har sahifa Telegram'ning 4096 belgilik chegarasiga sig'ishi kerak — imkoniyat ko'paysa, yangi sahifa qo'shiladi
+const AUTO_PAGES = [["kanal", "voqea"], ["post", "sotuvchi"], ["yangi"], ["tizim"]];
+const AUTO_PAGE_NAMES = ["📢 Kanal", "📝 Post · 👤 Sotuvchi", "🆕 Yangi", "⚙️ Tizim"];
 let autoPage = 0;
 function autoPostsView() {
   let text = "⏰ <b>AVTO-XABARLAR</b>\n\nBot o'zi yuboradigan xabarlar. Tugmani bossangiz — yoqiladi yoki o'chadi. " +
@@ -3068,7 +3091,7 @@ function autoPostsView() {
     Object.keys(SCN.CAP_NAMES).forEach((k, i) => { kb.text(`${k === sc ? "✅ " : ""}${SCN.CAP_NAMES[k]}`, `sc_set:${k}`); if (i % 2 === 1) kb.row(); });
     kb.row().text("👁 Namuna", "sl_prev").text(soldPost.running() ? "⏹ To'xtatish" : "🔄 Eski xabarlarni yangilash", soldPost.running() ? "sl_stop" : "sl_bulk").row();
   }
-  if (autoPage === 2) {
+  if (autoPage === 3) {
     text += `\n<i>⏱ Navbat va oraliq: /navbat · 🗺 Viloyat kanallari: /viloyat</i>\n`;
     if (WEBAPP_URL) {
       text += `\n📝 <b>E'lon berish usuli:</b> ${AD_MODES[adMode()]}\n<i>Kanaldagi «E'lon berish» tugmalari ham shunga qarab formani yoki botni ochadi.</i>\n`;
@@ -3166,6 +3189,7 @@ AUTO_POSTS.push({ key: "dealer_cabinet", group: "sotuvchi", btn: "Avtosalon kabi
 AUTO_POSTS.push({ key: "referral", group: "tizim", btn: "Do'st taklif qilish → bepul VIP", title: "🎁 N ta do'st (kanal + botga obuna) taklif qilsa — e'longa bepul VIP. Son va kunlar: /referal yoki admin panel", when: "doimiy" });
 AUTO_POSTS.push({ key: "rent_digest", group: "kanal", btn: "Ijara: bo'sh mashinalar", title: "🔑 Kanalda «Bugun ijaraga bo'sh mashinalar» ro'yxati — kuniga 2 marta (09:00, 18:30)", when: "09:00 va 18:30", run: () => rentSvc.postDigest() });
 AUTO_POSTS.push({ key: "rent", group: "tizim", btn: "Ijara e'lonlari", title: "🔑 Ijaraga berish e'lonlari (kunlik/oylik narx, zalog, haydovchi, shartlar). Bozorda «Sotuv | Ijara»", when: "e'lon berishda va bozorda" });
+AUTO_POSTS.push({ key: "rent_hide_phone", group: "tizim", btn: "Band paytida raqamni yashirish", title: "📵 Ijara mashinasi «🔴 Band» bo'lsa — kanal postida, botda va ilovada telefon raqami ko'rinmaydi (bo'shaganda o'zi qaytadi). Bekor qo'ng'iroqlar kamayadi", when: "ijara e'lonlari" });
 AUTO_POSTS.push({ key: "rent_requests", group: "tizim", btn: "Ijaraga so'rov tugmasi", title: "🔑 Ijara postida «Ijaraga so'rov»: sana va kunni tanlab egasiga yuboradi, rozi bo'lsa raqamlar almashadi", when: "ijara postida" });
 AUTO_POSTS.push({ key: "nasiya_deal", group: "tizim", btn: "«Nasiyaga beraman» bo'limi", title: "💳 E'lon berishda «Sotaman | Nasiyaga | Ijaraga»: naqd/nasiya narxi, boshlang'ich, muddat (60 oygacha), shartlar. Bozorda «Nasiyaga» filtri", when: "e'lon berishda" });
 AUTO_POSTS.push({ key: "rent_calendar", group: "tizim", btn: "Ijara kalendari", title: "📅 Ijara e'lonida band kunlar kalendari: egasi kunlarni belgilaydi, qabul qilingan so'rovlar o'zi band bo'ladi, band kunlarga so'rov yuborib bo'lmaydi", when: "ijara e'lonida" });
@@ -3568,7 +3592,7 @@ bot.callbackQuery("admin_autoposts", async (ctx) => {
   await checkChannelReactions(); // 🔥 👍 🤔 kanalda yoqilganini tekshiramiz
   await showAutoPosts(ctx);
 });
-bot.callbackQuery(/^ap_pg:([0-2])$/, async (ctx) => {
+bot.callbackQuery(/^ap_pg:([0-3])$/, async (ctx) => {
   if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {});
   autoPage = Number(ctx.match[1]);
   await ctx.answerCallbackQuery().catch(() => {});
@@ -6610,21 +6634,32 @@ async function salonAdConversation(conversation, ctx) {
     "Saloningiz, aksiya yoki maxsus takliflaringiz haqida reklama joylang!\n\n" +
     (checkData.credits > 0 ? `🎟 <b>Paketingizda ${checkData.credits} ta post qoldi</b> — oxirgi qadamda «Paketdan» ni tanlang (to'lovsiz).\n\n` : "") +
     salonPriceListText() + "\n\n" +
-    "1️⃣ Avval <b>reklama matnini</b> yozing:\n" +
+    "📐 <b>Talablar:</b>\n" +
+    `• Matn: ${SALON_LIMITS.textMin}–${SALON_LIMITS.text} belgi. Ilovadagi kartada faqat birinchi ~${SALON_LIMITS.preview} belgi ko'rinadi — <b>asosiy taklifni 1-qatorga</b> yozing\n` +
+    `• Rasm: ${SALON_MEDIA_TIP}\n` +
+    `• Video: MP4, gorizontal 16:9, ${SALON_LIMITS.videoSec} soniyagacha, ${SALON_LIMITS.videoMb} MB gacha\n` +
+    `• Manzil: ${SALON_LIMITS.location} belgigacha · Telefon: ${SALON_LIMITS.phone} belgigacha\n\n` +
+    `1️⃣ Avval <b>reklama matnini</b> yozing (${SALON_LIMITS.text} belgigacha):\n` +
     "<i>(Aksiya, kredit shartlari, bonuslar va boshqalar haqida to'liq yozing. Masalan: «🔥 Kia Sportage 60 oygacha 0% foizli bo'lib to'lash! Boshlang'ich 25%, oyiga 2 300 000 so'mdan.»)</i>\n\n" +
     "Bekor qilish uchun pastdagi menyudan foydalaning.",
     { parse_mode: "HTML", reply_markup: mainMenu }
   );
 
-  // 1. Reklama matni
-  const textRes = await conversation.waitFor("message:text");
-  if (cancelTexts.includes(textRes.message.text)) return ctx.reply("❌ <b>Reklama berish to'xtatildi.</b>\n\n💡 Tanlagan bo'limingizni ochish uchun pastdagi tugmani <b>yana bir marta bosing.</b>", { parse_mode: "HTML", reply_markup: mainMenu });
-  const adText = textRes.message.text;
-  if (adText.length < 10) return ctx.reply("❗️ Matn juda qisqa. Qaytadan urinib ko'ring.", { reply_markup: mainMenu });
+  // 1. Reklama matni (uzun bo'lsa — qisqartirib qayta yuborishni so'raymiz)
+  let adText = "";
+  for (let tries = 0; ; tries++) {
+    const textRes = await conversation.waitFor("message:text");
+    if (cancelTexts.includes(textRes.message.text)) return ctx.reply("❌ <b>Reklama berish to'xtatildi.</b>\n\n💡 Tanlagan bo'limingizni ochish uchun pastdagi tugmani <b>yana bir marta bosing.</b>", { parse_mode: "HTML", reply_markup: mainMenu });
+    adText = textRes.message.text.trim();
+    if (adText.length < SALON_LIMITS.textMin) { if (tries < 3) { await ctx.reply(`❗️ Matn juda qisqa (${adText.length} belgi). Kamida ${SALON_LIMITS.textMin} belgi yozing.`); continue; } return ctx.reply("❗️ Matn juda qisqa. Qaytadan urinib ko'ring.", { reply_markup: mainMenu }); }
+    if (adText.length > SALON_LIMITS.text) { if (tries < 3) { await ctx.reply(`✂️ Matn uzun: <b>${adText.length}</b> belgi, eng ko'pi <b>${SALON_LIMITS.text}</b>. ${adText.length - SALON_LIMITS.text} belgini qisqartirib, qayta yuboring.\n<i>(Kanaldagi post Telegram cheklovi — 1024 belgiga sig'ishi kerak)</i>`, { parse_mode: "HTML" }); continue; } return ctx.reply("❗️ Matn juda uzun. Qisqartirib, qaytadan urinib ko'ring.", { reply_markup: mainMenu }); }
+    break;
+  }
 
   // 2. Video yoki rasm
   await ctx.reply(
-    "2️⃣ Endi <b>reklama video yoki rasmini</b> yuboring:\n<i>(Video yuborsangiz yaxshiroq — ko'proq e'tibor tortadi. 1 ta video yoki 1 ta rasm)</i>",
+    "2️⃣ Endi <b>reklama video yoki rasmini</b> yuboring:\n<i>(Video yuborsangiz yaxshiroq — ko'proq e'tibor tortadi. 1 ta video yoki 1 ta rasm)</i>\n\n" +
+    `📐 Rasm: ${SALON_MEDIA_TIP}.\n🎬 Video: gorizontal 16:9, ${SALON_LIMITS.videoSec} soniyagacha, ${SALON_LIMITS.videoMb} MB gacha.\n<i>Rasmni «fayl» qilib emas, oddiy rasm qilib yuboring.</i>`,
     { parse_mode: "HTML" }
   );
   const mediaRes = await conversation.waitFor(["message:video", "message:photo", "message:text"]);
@@ -6643,14 +6678,28 @@ async function salonAdConversation(conversation, ctx) {
     return ctx.reply("❗️ Iltimos, video yoki rasm yuboring.", { reply_markup: mainMenu });
   }
 
+  // 📐 O'lcham bo'yicha maslahat (to'xtatmaydi — faqat ogohlantiradi)
+  {
+    const m = mediaRes.message, v = m.video, ph = m.photo && m.photo[m.photo.length - 1];
+    const w = v ? v.width : ph ? ph.width : 0, hh = v ? v.height : ph ? ph.height : 0;
+    const warn = salonMediaWarnings({ w, h: hh, sec: v ? v.duration : 0, mb: v && v.file_size ? v.file_size / 1048576 : 0, video: !!v });
+    if (warn.length) await ctx.reply(`⚠️ <b>Maslahat:</b>\n${warn.map((x) => "• " + x).join("\n")}\n\n<i>Shu holicha ham davom etsa bo'ladi. Boshqa fayl yubormoqchi bo'lsangiz — reklamani qaytadan boshlang.</i>`, { parse_mode: "HTML" });
+  }
+
   // 3. Manzil (matn bilan)
   await ctx.reply(
     "3️⃣ <b>Salon manzilini</b> yozing:\n<i>(Masalan: «Toshkent sh., Chilonzor tumani, Bunyodkor ko'chasi 12-uy» yoki «Samarqand, Gazli shossesi, 1-uy»)</i>",
     { parse_mode: "HTML" }
   );
-  const locRes = await conversation.waitFor("message:text");
-  if (cancelTexts.includes(locRes.message.text)) return ctx.reply("❌ <b>Reklama berish to'xtatildi.</b>\n\n💡 Tanlagan bo'limingizni ochish uchun pastdagi tugmani <b>yana bir marta bosing.</b>", { parse_mode: "HTML", reply_markup: mainMenu });
-  const location = locRes.message.text.trim();
+  let location = "";
+  for (let tries = 0; ; tries++) {
+    const locRes = await conversation.waitFor("message:text");
+    if (cancelTexts.includes(locRes.message.text)) return ctx.reply("❌ <b>Reklama berish to'xtatildi.</b>\n\n💡 Tanlagan bo'limingizni ochish uchun pastdagi tugmani <b>yana bir marta bosing.</b>", { parse_mode: "HTML", reply_markup: mainMenu });
+    location = locRes.message.text.trim();
+    if (location.length > SALON_LIMITS.location && tries < 3) { await ctx.reply(`✂️ Manzil uzun: ${location.length} belgi, eng ko'pi ${SALON_LIMITS.location}. Qisqaroq yozing.`); continue; }
+    location = location.slice(0, SALON_LIMITS.location);
+    break;
+  }
 
   // 4. Telefon (salon telefoni bor, lekin yangisini kiritish imkoniyati)
   const kbPhone = new InlineKeyboard().text(`✅ Saqlangan raqam: +${checkData.user.dealer_phone}`, "phone_saved");
@@ -6668,7 +6717,7 @@ async function salonAdConversation(conversation, ctx) {
     phone = `+${checkData.user.dealer_phone}`;
   } else {
     if (cancelTexts.includes(phoneRes.message?.text)) return ctx.reply("❌ Reklama bekor qilindi.", { reply_markup: mainMenu });
-    phone = phoneRes.message.text.trim();
+    phone = phoneRes.message.text.trim().slice(0, SALON_LIMITS.phone);
   }
 
   // 5. 💳 Tarif va to'lov (pullik rejimda)
@@ -6765,7 +6814,7 @@ bot.callbackQuery(/^salon_approve:(\d+)/, async (ctx) => {
   const place = salonPlacement(sa.plan);
 
   // Kanalga chiqadigan chiroyli post
-  const channelCaption =
+  let channelCaption =
     `📢 <b>REKLAMA | ${sa.salonName.toUpperCase()}</b>\n` +
     `━━━━━━━━━━━━━━━━━━\n\n` +
     `${sa.adText}\n\n` +
@@ -6774,6 +6823,12 @@ bot.callbackQuery(/^salon_approve:(\d+)/, async (ctx) => {
     `━━━━━━━━━━━━━━━━━━\n` +
     `🚗 <i>Ishonchli avtosalon | @engarzonidamoshina</i>`;
 
+  // Xavfsizlik: Telegram izohi 1024 belgidan oshsa post chiqmaydi — matnni qisqartiramiz (eski uzun reklamalar uchun)
+  if (channelCaption.replace(/<[^>]+>/g, "").length > 1024) {
+    const over = channelCaption.replace(/<[^>]+>/g, "").length - 1024 + 1;
+    const cut = String(sa.adText).slice(0, Math.max(50, String(sa.adText).length - over)).replace(/\s+\S*$/, "") + "…";
+    channelCaption = channelCaption.replace(sa.adText, cut);
+  }
   const channelKb = new InlineKeyboard()
     .url("🤖 O'z e'loningizni bering", sellUrl()).row()
     .url("📢 Kanalimiz", "https://t.me/engarzonidamoshina");
@@ -7700,7 +7755,7 @@ bot.callbackQuery(/^manage_ad:(\d+)/, async (ctx) => {
   const freeUps = u ? u.free_ups : 0;
 
   const kb = new InlineKeyboard();
-  if (isRentAd(ad)) kb.text(`${ad.rent_status === "busy" ? "" : "✅ "}🟢 Bo'sh`, `rs:free:${ad.id}`).text(`${ad.rent_status === "busy" ? "✅ " : ""}🔴 Band`, `rs:busy:${ad.id}`).row().text("🔴 1 haftaga band", `rs:b7:${ad.id}`).text("🗑 Ijarani yopish", `rent_close:${ad.id}`).row();
+  if (isRentAd(ad)) kb.text(`${ad.rent_status === "busy" ? "" : "✅ "}🟢 Bo'sh`, `rs:free:${ad.id}`).text(`${ad.rent_status === "busy" ? "✅ " : ""}🔴 Band`, `rs:busy:${ad.id}`).row().text("🔴 1 haftaga band", `rs:b7:${ad.id}`).text("🔴 Doimiy band", `rs:perm:${ad.id}`).row().text("🗑 Ijarani yopish", `rent_close:${ad.id}`).row();
   else kb.text("💰 Sotildi", `sold_req:${ad.id}`).text("📉 Narxni tushirish", `edit_price:${ad.id}`).row();
   if (!isRentAd(ad) && isAutoOn("quick_sell")) kb.text("⚡ Tez sotish — salonlar narx bersin", `qs_start:${ad.id}`).row();
   kb.text("✏️ To'liq tahrirlash", `full_edit_req:${ad.id}`).row()
@@ -9478,9 +9533,9 @@ dbReady.finally(async () => {
       // Bot ham, Mini App ham aynan shu funksiyalarni chaqiradi:
       checkCanPostAd, submitNewAdToAdmin, sanitizeText, normalizePhone, parseAdPrice, currency: CUR, catsOn: () => catsOn(),
       referral, quickSell, services, RENT, rentSvc, NAS, nasOn: () => nasOn(),
-      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"),
+      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row"), rentHidePhone: isAutoOn("rent_hide_phone") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"), rentHidePhone: () => isAutoOn("rent_hide_phone"),
       requestSoldToAdmin, changeAdPrice, submitAdEditToAdmin, submitVipRequest, useFreeUp,
-      estimateCarPrice, market, submitDealerApplication, getSalonAdStatus, submitSalonAd, getReferralInfo,
+      estimateCarPrice, market, submitDealerApplication, getSalonAdStatus, submitSalonAd, getReferralInfo, SALON_LIMITS, SALON_MEDIA_TIP,
       logUserAction, getAdVotes,
       getPrice, getVipDays, PROMOS, PROMO_KINDS, promoDays, paidAdsOn, paidSalonOn, getSalonCredits, SALON_PLANS, salonAppDays, salonPlacement, SALON_PLAN_DESC,
       // 🖥 Admin paneli (ilovada)

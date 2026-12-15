@@ -31,18 +31,21 @@
   // =====================================================================
   // Yordamchilar
   // =====================================================================
+  // 🪟 Windows'dagi Telegram'da 🟢 (yashil doira) shrifti yo'q — bo'sh katak chiqadi. U yerda ✅ bilan almashtiramiz.
+  var NO_GREEN = /Windows/i.test(navigator.userAgent || "");
+  function tf(t) { return NO_GREEN && typeof t === "string" && t.indexOf("🟢") >= 0 ? t.replace(/🟢/g, "✅") : t; }
   function h(tag, attrs, children) {
     var el = document.createElement(tag);
     if (attrs) Object.keys(attrs).forEach(function (k) {
       var v = attrs[k];
       if (k === "class") el.className = v;
-      else if (k === "text") el.textContent = v;
+      else if (k === "text") el.textContent = tf(v);
       else if (k === "html") el.innerHTML = v;
       else if (k.slice(0, 2) === "on") el.addEventListener(k.slice(2), v);
       else if (v === true) el.setAttribute(k, "");
       else if (v !== false && v != null) el.setAttribute(k, v);
     });
-    (children || []).forEach(function (c) { if (c != null && c !== false) el.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+    (children || []).forEach(function (c) { if (c != null && c !== false) el.appendChild(typeof c === "string" ? document.createTextNode(tf(c)) : c); });
     return el;
   }
   var ICONS = {
@@ -1250,6 +1253,7 @@
         specs.appendChild(h("dt", { text: row[0] })); specs.appendChild(h("dd", { text: row[1] }));
       });
       if (ad.region) { specs.appendChild(h("dt", { text: "Viloyat" })); specs.appendChild(h("dd", { text: ad.region })); }
+      if (ad.status === "active" && ad.phoneHidden) { specs.appendChild(h("dt", { text: "Telefon" })); specs.appendChild(h("dd", { class: "muted", text: "📵 Mashina band — raqam bo'shaganda ko'rinadi" })); }
       if (ad.status === "active" && ad.phone) {
         specs.appendChild(h("dt", { text: "Telefon" }));
         specs.appendChild(h("dd", null, [h("a", { class: "tel-link", href: "tel:+" + digits(ad.phone), onclick: function () { logEvent("call", { adId: ad.id }); } }, [fmtPhone(ad.phone)])]));
@@ -1274,6 +1278,14 @@
         app.appendChild(h("div", { class: "similar" }, r.similar.map(function (it) { return adCard(it, null, true); })));
       }
 
+      // 📵 Ijara mashinasi band — raqam ko'rinmaydi; so'rov yuborish mumkin (doimiy band bo'lmasa)
+      if (ad.status === "active" && ad.phoneHidden) {
+        var canReq = ad.rentInfo && ad.rentInfo.canRequest;
+        showActionBar([
+          canReq ? h("button", { type: "button", class: "btn rent-req wide", onclick: function () { rentRequestSheet(ad); } }, ["🔑 Keyingi sanaga so'rov"]) : h("div", { class: "busy-note" }, [h("b", { text: "🔴 Mashina hozir band" }), h("small", { text: ad.phoneHidden === "perm" ? "Bo'shaganda raqam shu yerda ko'rinadi" : "Raqam mashina bo'shaganda ko'rinadi" })]),
+          canFav ? h("button", { type: "button", class: "icon-btn", "aria-label": "Saqlash", "aria-pressed": ad.isFav ? "true" : "false", onclick: function () { toggleFav(); } }, [icon("heart", ad.isFav)]) : null,
+        ].filter(Boolean));
+      }
       // Pastdagi doimiy panel: qo'ng'iroq — hammaga (egasi va admin ham raqamni ko'rsin)
       var barKids = null;
       if (ad.status === "active" && ad.phone) {
@@ -2666,6 +2678,10 @@
         // 🔑 Ijara holati: 🟢 Bo'sh / 🔴 Band (kanaldagi post ham yangilanadi)
         if (it.rent) {
           var setRs = function (status, days) {
+            if (status === "perm") return confirmBox("Mashina muddatsiz «🔴 Band» bo'ladi: o'zi bo'shamaydi, haftalik eslatma ham kelmaydi, so'rovlar qabul qilinmaydi. Bo'shaganda «🟢 Bo'sh» ni o'zingiz bosasiz.", function () { setRs2("perm"); });
+            setRs2(status, days);
+          };
+          var setRs2 = function (status, days) {
             var from = days ? new Date(Date.now() + days * 864e5).toISOString().slice(0, 10) : null;
             haptic("select");
             api("/api/my/ads/" + id + "/rent", { json: { status: status, from: from } }).then(function (rr) {
@@ -2673,15 +2689,19 @@
               toast("Saqlandi: " + rr.text + ". Kanaldagi post ham yangilandi."); load();
             });
           };
-          var busy = it.rent.status === "busy";
+          var busy = it.rent.status === "busy", perm = !!it.rent.perm;
           app.appendChild(h("div", { class: "rent-status" }, [
             h("div", { class: "rs-now " + (busy ? "busy" : "free"), text: it.rent.statusText }),
             h("div", { class: "deal-seg" }, [
               h("button", { type: "button", class: "seg-b" + (!busy ? " on" : ""), onclick: function () { if (busy) setRs("free"); } }, ["🟢 Bo'sh"]),
               h("button", { type: "button", class: "seg-b" + (busy ? " on" : ""), onclick: function () { if (!busy) setRs("busy"); } }, ["🔴 Band"]),
             ]),
-            h("div", { class: "chips" }, [[1, "Ertagacha"], [3, "3 kun"], [7, "1 hafta"], [30, "1 oy"]].map(function (x) { return h("button", { type: "button", class: "chip", text: "🔴 " + x[1] + " band", onclick: function () { setRs("busy", x[0]); } }); })),
-            h("p", { class: "help", text: "Muddat tugagach e'lon o'zi «🟢 Bo'sh» bo'ladi. Haftada bir marta bot holatni so'raydi." }),
+            h("div", { class: "chips" }, [[1, "Ertagacha"], [3, "3 kun"], [7, "1 hafta"], [30, "1 oy"]].map(function (x) { return h("button", { type: "button", class: "chip", text: "🔴 " + x[1] + " band", onclick: function () { setRs("busy", x[0]); } }); })
+              .concat([h("button", { type: "button", class: "chip" + (perm ? " on" : ""), "aria-pressed": perm ? "true" : "false", text: "🔴 Doimiy band", onclick: function () { if (!perm) setRs("perm"); } })])),
+            h("p", { class: "help", text: perm
+              ? "Doimiy band: o'zi bo'shamaydi va eslatma kelmaydi. Mashina bo'shaganda «🟢 Bo'sh» ni bosing."
+              : "Muddat tugagach e'lon o'zi «🟢 Bo'sh» bo'ladi. «Doimiy band» — siz o'zingiz bo'shatmaguncha band turadi." }),
+            busy && flag("rentHidePhone") !== false ? h("p", { class: "help", text: "📵 Band paytida raqamingiz kanalda va ilovada ko'rinmaydi — bekor qo'ng'iroqlar kelmaydi." }) : null,
           ]));
           // 📅 Kalendar: band kunlarni bosib belgilash
           if (flag("rentCal")) {
@@ -3267,7 +3287,8 @@
         return;
       }
       var refs = {};
-      var st = { text: "", location: "", phone: r.dealerPhone ? "+" + r.dealerPhone : "" };
+      var L = Object.assign({ text: 650, textMin: 10, location: 120, phone: 60, preview: 100, videoMb: 49, videoSec: 60 }, r.limits || {});
+      var st = { text: "", location: "", phone: r.dealerPhone ? ("+" + r.dealerPhone).slice(0, L.phone) : "" };
       var media = null;
       body.appendChild(h("p", { class: "page-sub", text: (r.dealerName || "Saloningiz") + " — bugun yana " + ((r.dailyLimit || 2) - r.todayCount) + " ta reklama bera olasiz. Admin tasdiqlagach tanlagan joyingizda chiqadi." }));
       if (r.credits > 0) body.appendChild(h("div", { class: "notice", style: "margin-bottom:12px" }, [h("span", { text: "🎟" }), h("div", null, [
@@ -3281,22 +3302,56 @@
         var file = input.files[0]; input.value = "";
         if (!file) return;
         var isVideo = /^video\//.test(file.type);
-        if (isVideo && file.size > 49 * 1024 * 1024) return toast("Video 49 MB dan katta.");
-        media = { url: URL.createObjectURL(file), isVideo: isVideo, status: "uploading" };
+        if (isVideo && file.size > L.videoMb * 1024 * 1024) return toast("Video " + L.videoMb + " MB dan katta.");
+        media = { url: URL.createObjectURL(file), isVideo: isVideo, status: "uploading", warn: [] };
         renderMedia(); setError(refs, "media", "");
+        checkMedia(media);
         (isVideo ? Promise.resolve(file) : compressImage(file)).then(function (b) { return upload(isVideo ? "video" : "photo", b); }).then(function (res) {
           if (!media) return;
           if (res.ok) { media.status = "done"; media.token = res.token; } else { media.status = "error"; toast(res.error || "Yuklanmadi"); }
           renderMedia();
         });
       });
+      // 📐 O'lchamni tekshirish (to'xtatmaydi — maslahat beradi) va ilovadagi ko'rinishini oldindan ko'rsatish
+      var mediaWarn = h("div", { class: "sa-warn", hidden: true, "aria-live": "polite" });
+      var preview = h("div", { class: "sa-preview", hidden: true });
+      function checkMedia(m) {
+        function done(w, hh, sec) {
+          if (m !== media) return;
+          var out = [];
+          if (w && hh) {
+            if (hh > w) out.push((m.isVideo ? "Video" : "Rasm") + " tik (" + w + "×" + hh + ") — ilovada tepa va pasti kesiladi. Gorizontal 16:9 tavsiya etiladi.");
+            else if (w / hh < 1.45) out.push((m.isVideo ? "Video" : "Rasm") + " kvadratga yaqin (" + w + "×" + hh + ") — ilovada biroz kesiladi. 16:9 eng yaxshi.");
+            if (Math.max(w, hh) < 1000) out.push("O'lcham kichik (" + w + "×" + hh + ") — xira ko'rinishi mumkin. Kamida 1280×720 px.");
+          }
+          if (m.isVideo && sec > L.videoSec) out.push("Video uzun (" + Math.round(sec) + " soniya) — " + L.videoSec + " soniyagacha bo'lsa, oxirigacha ko'rishadi.");
+          m.size = w && hh ? w + "×" + hh : ""; m.warn = out; renderWarn();
+        }
+        if (m.isVideo) { var v = document.createElement("video"); v.preload = "metadata"; v.muted = true; v.onloadedmetadata = function () { done(v.videoWidth, v.videoHeight, v.duration); }; v.onerror = function () { done(0, 0, 0); }; v.src = m.url; }
+        else { var im = new Image(); im.onload = function () { done(im.naturalWidth, im.naturalHeight, 0); }; im.onerror = function () { done(0, 0, 0); }; im.src = m.url; }
+      }
+      function renderWarn() {
+        mediaWarn.innerHTML = ""; mediaWarn.hidden = !(media && media.warn && media.warn.length);
+        if (!mediaWarn.hidden) { mediaWarn.appendChild(h("b", { text: "⚠️ Maslahat" })); media.warn.forEach(function (t) { mediaWarn.appendChild(h("span", { text: t })); }); mediaWarn.appendChild(h("small", { text: "Shu holicha ham yuborish mumkin." })); }
+        renderPreview();
+      }
+      function renderPreview() {
+        preview.innerHTML = ""; preview.hidden = !media && !st.text.trim();
+        if (preview.parentNode) preview.parentNode.hidden = preview.hidden;
+        if (preview.hidden) return;
+        var med = h("div", { class: "s-media" }, [media ? (media.isVideo ? h("video", { src: media.url, muted: true, playsinline: true, preload: "metadata" }) : h("img", { src: media.url, alt: "" })) : null]);
+        preview.appendChild(h("span", { class: "label", text: "👁 Ilovada shunday ko'rinadi" }));
+        preview.appendChild(h("div", { class: "s-card sa-prev-card" }, [med, h("div", { class: "s-body" }, [salonWho({ salonName: r.dealerName || "Saloningiz" }), h("p", { class: "s-txt", text: st.text.replace(/\s+/g, " ").trim() || "Reklama matni shu yerda ko'rinadi" })])]));
+        preview.appendChild(h("p", { class: "help", text: "Ilova kartasida matnning faqat boshi (~" + L.preview + " belgi) va rasmning o'rtasi ko'rinadi. Kanalda to'liq chiqadi." }));
+      }
       function renderMedia() {
         mediaBox.innerHTML = "";
         if (media) {
           mediaBox.appendChild(h("div", { class: "thumb" }, [media.isVideo ? h("video", { src: media.url, muted: true, playsinline: true, preload: "metadata" }) : h("img", { src: media.url, alt: "" }),
             media.status === "uploading" ? h("div", { class: "veil" }, ["Yuklanmoqda"]) : null,
             media.status === "error" ? h("div", { class: "veil" }, ["Yuklanmadi"]) : null,
-            h("button", { type: "button", class: "remove", "aria-label": "O'chirish", text: "×", onclick: function () { media = null; renderMedia(); } })]));
+            media.size ? h("span", { class: "sa-size", text: media.size }) : null,
+            h("button", { type: "button", class: "remove", "aria-label": "O'chirish", text: "×", onclick: function () { media = null; renderMedia(); renderWarn(); } })]));
         } else mediaBox.appendChild(h("button", { type: "button", class: "add-tile", onclick: function () { input.click(); } }, [h("b", { text: "+" }), "Rasm yoki video"]));
       }
       renderMedia();
@@ -3369,12 +3424,33 @@
           planBox.appendChild(field(refs, "receipt", "To'lov cheki", h("div", null, [receiptBox, receiptInput])));
         }
       }
-      body.appendChild(h("div", { class: "group" }, [
-        field(refs, "text", "Reklama matni", textArea(st, "text", { placeholder: "Aksiya, kredit shartlari, bonuslar. Masalan: Kia Sportage 60 oygacha 0% foizli bo'lib to'lash!", maxlength: "900", rows: "5" }, function () { setError(refs, "text", ""); })),
-        field(refs, "media", "Video yoki rasm", h("div", null, [mediaBox, input]), "Video ko'proq e'tibor tortadi. 1 ta video yoki 1 ta rasm."),
-        field(refs, "location", "Salon manzili", textInput(st, "location", { placeholder: "Masalan: Samarqand, Gazli shossesi", maxlength: "200" })),
-        field(refs, "phone", "Telefon", textInput(st, "phone", { placeholder: "+998 90 123 45 67", maxlength: "100" }), "Bir nechta raqamni vergul bilan yozish mumkin."),
+      // 🔢 Belgi hisoblagichi: «245 / 650»; chegaraga yaqinlashsa — sariq, oshsa — qizil
+      function counter(key, max, extra) {
+        var c = h("span", { class: "cnt" });
+        function upd() { var n = (st[key] || "").length; c.textContent = n + " / " + max; c.className = "cnt" + (n > max ? " over" : n > max * 0.9 ? " near" : ""); }
+        upd(); counter.fns[key] = upd;
+        return h("div", { class: "help cnt-row" }, [h("span", { text: extra || "" }), c]);
+      }
+      counter.fns = {};
+      var onType = function (key) { return function () { setError(refs, key, ""); if (counter.fns[key]) counter.fns[key](); if (key === "text") renderPreview(); }; };
+      // 📐 Talablar — forma boshida, bir qarashda
+      body.appendChild(h("div", { class: "sa-req" }, [
+        h("b", { text: "📐 Reklama talablari" }),
+        h("ul", null, [
+          h("li", null, [h("b", { text: "Rasm: " }), "gorizontal 16:9, kamida 1280×720 px (JPG yoki PNG). Muhim yozuv va logotip markazda bo'lsin — ilova kartasida chetlari kesilishi mumkin."]),
+          h("li", null, [h("b", { text: "Video: " }), "MP4, gorizontal 16:9, " + L.videoSec + " soniyagacha, " + L.videoMb + " MB gacha."]),
+          h("li", null, [h("b", { text: "Matn: " }), L.textMin + "–" + L.text + " belgi. Ilovada faqat boshi (~" + L.preview + " belgi) ko'rinadi — asosiy taklifni 1-qatorga yozing."]),
+          h("li", null, [h("b", { text: "Manzil: " }), L.location + " belgigacha · ", h("b", { text: "Telefon: " }), L.phone + " belgigacha."]),
+        ]),
       ]));
+      body.appendChild(h("div", { class: "group" }, [
+        (function () { var f = field(refs, "text", "Reklama matni", textArea(st, "text", { placeholder: "🔥 Kia Sportage — 60 oygacha 0% bo'lib to'lash!\nBoshlang'ich 25%, oyiga 2 300 000 so'mdan. Bonus: qishki shinalar.", maxlength: String(L.text), rows: "5" }, onType("text"))); f.insertBefore(counter("text", L.text, "1-qatorga asosiy taklif"), f.querySelector(".error")); return f; })(),
+        field(refs, "media", "Video yoki rasm", h("div", null, [mediaBox, input, mediaWarn]), "1 ta video yoki 1 ta rasm. Video ko'proq e'tibor tortadi."),
+        h("div", { class: "field sa-prev-field" }, [preview]),
+        (function () { var f = field(refs, "location", "Salon manzili", textInput(st, "location", { placeholder: "Masalan: Samarqand, Gazli shossesi 1-uy", maxlength: String(L.location) }, onType("location"))); f.insertBefore(counter("location", L.location, "Shahar, ko'cha, mo'ljal"), f.querySelector(".error")); return f; })(),
+        (function () { var f = field(refs, "phone", "Telefon", textInput(st, "phone", { placeholder: "+998 90 123 45 67", maxlength: String(L.phone), type: "tel", inputmode: "tel" }, onType("phone"))); f.insertBefore(counter("phone", L.phone, "Bir nechta raqam — vergul bilan"), f.querySelector(".error")); return f; })(),
+      ]));
+      renderPreview();
       var payTitle = h("p", { class: "group-title", text: "To'lov" }), payGroup = h("div", { class: "group" }, [planBox]);
       if (r.paid) { body.appendChild(payTitle); body.appendChild(payGroup); }
       var _renderPay = renderPay;
@@ -3394,7 +3470,8 @@
       var busy = false;
       setMain("Reklamani yuborish", function () {
         if (busy) return;
-        if (st.text.trim().length < 10) return setError(refs, "text", "Matn juda qisqa.");
+        if (st.text.trim().length < L.textMin) return setError(refs, "text", "Matn juda qisqa — kamida " + L.textMin + " belgi.");
+        if (st.text.length > L.text) return setError(refs, "text", "Matn uzun: " + st.text.length + " / " + L.text + " belgi.");
         if (!media) return setError(refs, "media", "Rasm yoki video qo'shing.");
         if (media.status !== "done") return toast(media.status === "uploading" ? "Fayl yuklanmoqda, biroz kuting" : "Faylni qayta yuklang");
         if (r.paid) {

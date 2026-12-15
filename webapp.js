@@ -194,7 +194,7 @@ function startWebApp(deps) {
     ADMIN_ID, LOG_CHANNEL_ID, WEBAPP_URL,
     checkCanPostAd, submitNewAdToAdmin, sanitizeText, normalizePhone, parseAdPrice,
     requestSoldToAdmin, changeAdPrice, submitAdEditToAdmin, submitVipRequest, useFreeUp,
-    estimateCarPrice, market, submitDealerApplication, getSalonAdStatus, submitSalonAd, getReferralInfo,
+    estimateCarPrice, market, submitDealerApplication, getSalonAdStatus, submitSalonAd, getReferralInfo, SALON_LIMITS, SALON_MEDIA_TIP,
     VIP_PRICE, VIP_CARD, VIP_CARD_NAME, payCard, payCardName, salonDailyLimit, promoEnabled, logUserAction, getAdVotes,
     getPrice, getVipDays, PROMOS, PROMO_KINDS, promoDays, paidAdsOn, paidSalonOn, getSalonCredits, SALON_PLANS, salonAppDays, salonPlacement, SALON_PLAN_DESC,
   } = deps;
@@ -511,11 +511,15 @@ function startWebApp(deps) {
         }
       } catch (e) {}
     }
+    // 📵 Ijara mashinasi band bo'lsa — raqam faqat egasi va adminga ko'rinadi
+    const RM = require("./rent");
+    const phoneHidden = !isOwner && RM.hidePhone(ad, deps.rentHidePhone ? deps.rentHidePhone() : true);
     sendJson(res, 200, {
       ok: true,
       ad: {
         ...card(ad, badges, favs),
-        paint: ad.paint, color: ad.color, phone: ad.phone, phone2: ad.phone2 || null,
+        paint: ad.paint, color: ad.color, phone: phoneHidden ? null : ad.phone, phone2: phoneHidden ? null : ad.phone2 || null,
+        phoneHidden: phoneHidden ? (RM.isPerm(ad) ? "perm" : "busy") : null,
         history: ad.history && ad.history !== "Ko'rsatilmagan" ? ad.history : null,
         barter: ad.barter && ad.barter !== "Yo'q" ? ad.barter : null,
         nasiya: ad.nasiya && ad.nasiya !== "Yo'q" ? ad.nasiya : null,
@@ -533,7 +537,7 @@ function startWebApp(deps) {
         rentInfo: ad.deal_type === "rent" && rentSvc ? {
           calc: [1, 3, 7, 30].map((n) => ({ days: n, c: rentSvc.calcCost(ad, n) })).filter((x) => x.c).map(({ days, c }) => ({ days, total: c.total, deposit: c.deposit, cur: c.cur, text: c.text })),
           market: await rentSvc.market(ad).catch(() => null),
-          canRequest: !!(deps.rentRequestsOn && deps.rentRequestsOn()) && !isOwner && ad.status === "active",
+          canRequest: !!(deps.rentRequestsOn && deps.rentRequestsOn()) && !isOwner && ad.status === "active" && !require("./rent").isPerm(ad),
           trusted: !!(dealer && dealer.is_dealer === 1 && dealer.dealer_paused !== 1),
           busy: rentSvc.calOn() ? await rentSvc.busyDays(ad.id).catch(() => []) : null, // 📅 band kunlar
         } : null,
@@ -605,7 +609,7 @@ function startWebApp(deps) {
   async function handleRentStatus(req, res, user, adId) {
     if (!rentSvc) return sendJson(res, 404, { ok: false, error: "Topilmadi" });
     const body = await readJson(req);
-    const r = await rentSvc.setStatus(adId, user.id, body.status === "busy" ? "busy" : "free", body.from || null);
+    const r = await rentSvc.setStatus(adId, user.id, body.status === "perm" ? "perm" : body.status === "busy" ? "busy" : "free", body.from || null);
     sendJson(res, r.ok ? 200 : 400, r);
   }
 
@@ -1330,7 +1334,7 @@ function startWebApp(deps) {
     const priceList = Object.entries(SALON_PLANS).map(([key, p]) => ({ key, title: p.title, price: getPrice(p.priceKey), channel: !!p.channel, app: !!p.app, desc: SALON_PLAN_DESC ? SALON_PLAN_DESC[key] : "" }));
     const plans = paid ? priceList : [];
     const credits = paid && getSalonCredits ? await getSalonCredits(user.id) : 0;
-    sendJson(res, 200, { ok: true, allowed: st.ok, code: st.code, message: st.ok ? null : stripHtml(st.error), todayCount: st.todayCount, dailyLimit: st.dailyLimit || 2, dealerName: st.dealerName, dealerPhone: st.dealerPhone, paid, isAdmin: user.id === ADMIN_ID, salonPaidMode: !!(paidSalonOn && paidSalonOn()), priceList, plans, credits, appDays: salonAppDays ? salonAppDays() : 7, card: payCard ? payCard() : VIP_CARD, cardName: payCardName ? payCardName() : VIP_CARD_NAME });
+    sendJson(res, 200, { ok: true, allowed: st.ok, code: st.code, message: st.ok ? null : stripHtml(st.error), todayCount: st.todayCount, dailyLimit: st.dailyLimit || 2, dealerName: st.dealerName, dealerPhone: st.dealerPhone, paid, isAdmin: user.id === ADMIN_ID, salonPaidMode: !!(paidSalonOn && paidSalonOn()), priceList, plans, credits, appDays: salonAppDays ? salonAppDays() : 7, card: payCard ? payCard() : VIP_CARD, cardName: payCardName ? payCardName() : VIP_CARD_NAME, limits: SALON_LIMITS || null });
   }
   async function handleSalonSubmit(req, res, user) {
     const r = await once(`${user.id}:salon`, async () => {
@@ -1344,8 +1348,8 @@ function startWebApp(deps) {
         if (rc) { receiptId = rc.fileId; }
       }
       const out = await submitSalonAd({
-        userId: user.id, adText: sanitizeText(body.text, 900), mediaType: u.kind, mediaId: u.fileId, thumbId: u.thumbId || null,
-        location: sanitizeText(body.location, 200), phone: sanitizeText(body.phone, 100), plan, receiptId,
+        userId: user.id, adText: sanitizeText(body.text, (SALON_LIMITS && SALON_LIMITS.text) || 650), mediaType: u.kind, mediaId: u.fileId, thumbId: u.thumbId || null,
+        location: sanitizeText(body.location, (SALON_LIMITS && SALON_LIMITS.location) || 120), phone: sanitizeText(body.phone, (SALON_LIMITS && SALON_LIMITS.phone) || 60), plan, receiptId,
       });
       if (out.ok && body.receipt) uploads.delete(String(body.receipt));
       if (!out.ok) return { ok: false, code: out.code || null, error: stripHtml(out.error) };

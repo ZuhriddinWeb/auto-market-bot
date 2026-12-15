@@ -1308,3 +1308,29 @@ button.rcal-d { cursor: pointer; }
 .field > .input-suffix + .chips, .field > .input + .chips, .field > .chips + .input-suffix, .field > .chips + .input, .field > .chips + .chips,
 .field .chip-group + .input-suffix, .field .input-suffix + .chip-group { margin-top: 10px; }
 .field > .chips + .help, .field > .input-suffix + .help { margin-top: 8px; }
+
+/* 📐 Salon reklamasi: talablar, hisoblagich, ogohlantirish, oldindan ko'rish */
+.sa-req { background: var(--surface); border-radius: var(--r-m); padding: 14px 16px; margin: 0 0 14px; box-shadow: 0 0 0 1px var(--line); font-size: 13.5px; line-height: 1.45; color: var(--ink-2); }
+.sa-req > b { display: block; color: var(--ink); font-size: 14.5px; margin-bottom: 6px; }
+.sa-req ul { margin: 0; padding-left: 18px; display: grid; gap: 5px; }
+.sa-req li b { color: var(--ink); font-weight: 600; }
+.cnt-row { display: flex; justify-content: space-between; gap: 10px; }
+.cnt { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink-3); }
+.cnt.near { color: #b25e00; }
+.cnt.over { color: var(--danger, #d92d20); }
+.sa-warn { margin-top: 10px; background: #fff7e6; border: 1px solid #ffd591; color: #6b4200; border-radius: 12px; padding: 10px 12px; display: grid; gap: 4px; font-size: 13px; line-height: 1.4; }
+.sa-warn small { color: #8a6116; }
+[data-theme="dark"] .sa-warn { background: #2b2210; border-color: #5c4513; color: #f5d48a; }
+[data-theme="dark"] .sa-warn small { color: #c9a75e; }
+.sa-size { position: absolute; left: 6px; bottom: 6px; z-index: 2; background: rgba(0,0,0,.6); color: #fff; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; }
+.sa-preview .s-card { width: min(76%, 290px); pointer-events: none; }
+.sa-prev-card .s-media video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.sa-preview .help { margin-top: 8px; }
+.sa-prev-field[hidden] { display: none; }
+
+/* 📵 Band ijara mashinasi: pastki panelda izoh */
+.busy-note { flex: 1; display: flex; flex-direction: column; justify-content: center; min-height: 48px; padding: 0 14px; border-radius: 14px; background: color-mix(in srgb, #ff3b30 10%, var(--surface)); }
+.busy-note b { font-size: 15px; color: var(--ink); }
+.busy-note small { font-size: 12.5px; color: var(--ink-3); }
+dd.muted { color: var(--ink-3); }
+.btn.rent-req.wide { flex: 1; }

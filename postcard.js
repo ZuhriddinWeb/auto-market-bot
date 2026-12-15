@@ -53,7 +53,10 @@ function ribbons(list, x = 32, y = 32) {
   }
   return s;
 }
-function stamp(cx, cy, scale = 1) {
+// Muhr: «SOTILDI» (qizil) yoki ijara uchun «IJARAGA BERILDI» (binafsha, 2 qator) — bir xil shablon
+const RENT_INK = "#6d3fd6";
+function stamp(cx, cy, scale = 1, kind = "sold") {
+  if (kind === "rent") return `<g transform="translate(${cx},${cy}) rotate(-14) scale(${scale})"><rect x="-320" y="-122" width="640" height="244" rx="22" fill="#fff" fill-opacity="0.14" stroke="${RENT_INK}" stroke-width="12"/>${T(0, -14, "IJARAGA", { size: 96, w: 800, fill: RENT_INK, a: "middle", ls: 6 })}${T(0, 86, "BERILDI", { size: 96, w: 800, fill: RENT_INK, a: "middle", ls: 6 })}</g>`;
   return `<g transform="translate(${cx},${cy}) rotate(-14) scale(${scale})"><rect x="-300" y="-82" width="600" height="164" rx="22" fill="#fff" fill-opacity="0.12" stroke="${C.red}" stroke-width="12"/>${T(0, 40, "SOTILDI", { size: 118, w: 800, fill: C.red, a: "middle", ls: 8 })}</g>`;
 }
 const frameRect = (w, h, color) => `<rect x="6" y="6" width="${w - 12}" height="${h - 12}" rx="6" fill="none" stroke="${color}" stroke-width="12"/>`;
@@ -71,7 +74,7 @@ function cardOverlaySvg(o) {
   const { W, H, PH } = CARD;
   let s = `<svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">`;
   if (o.extra > 0) { const sl = cardSlots(4)[3]; s += `<rect x="${sl.left}" y="${sl.top}" width="${sl.width}" height="${sl.height}" fill="#091019" opacity="0.45"/>${T(sl.left + sl.width / 2, sl.top + sl.height / 2 + 26, `+${o.extra}`, { size: 76, w: 800, fill: "#fff", a: "middle" })}`; }
-  if (o.sold) s += stamp(W / 2, PH / 2);
+  if (o.sold) s += stamp(W / 2, PH / 2, 1, o.stamp);
   if (o.ribbons && o.ribbons.length) s += ribbons(o.ribbons);
   // Pastki panel
   s += `<rect x="0" y="${PH}" width="${W}" height="${H - PH}" fill="#fff"/><rect x="0" y="${PH}" width="${W}" height="1" fill="#000" opacity="0.08"/>`;
@@ -95,10 +98,10 @@ function cardOverlaySvg(o) {
 // Hozirgi (kollaj) ko'rinish uchun: o: { sold, ribbons, frame }
 function classicOverlaySvg(cw, ch, o) {
   let s = `<svg width="${cw}" height="${ch}" xmlns="http://www.w3.org/2000/svg">`;
-  if (o.sold) s += stamp(cw / 2, Math.min(ch / 2, 450));
+  if (o.sold) s += stamp(cw / 2, Math.min(ch / 2, 450), 1, o.stamp);
   if (o.ribbons && o.ribbons.length) s += ribbons(o.ribbons);
   if (o.frame) s += frameRect(cw, ch, o.frame);
   return s + "</svg>";
 }
 
-module.exports = { CARD, REGION_CODES, cardSlots, cardOverlaySvg, classicOverlaySvg, COLORS: C };
+module.exports = { CARD, REGION_CODES, cardSlots, cardOverlaySvg, classicOverlaySvg, stamp, COLORS: C };

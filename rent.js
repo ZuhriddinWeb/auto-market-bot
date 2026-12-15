@@ -22,7 +22,14 @@ function parseRent(ad) {
 const isRent = (ad) => !!ad && ad.deal_type === "rent";
 function mainPeriod(r) { return r && r.prices ? Object.keys(PERIODS).find((k) => r.prices[k] > 0) || null : null; }
 
-function createRent({ CUR }) {
+// 🔴 «Doimiy band»: muddatsiz band — o'zi bo'shamaydi, haftalik eslatma ham kelmaydi (egasi o'zi «Bo'sh» qiladi)
+const PERM = "2099-12-31";
+const ymd0 = (v) => { if (!v) return null; const t = new Date(v); return isNaN(t) ? null : t.toISOString().slice(0, 10); };
+// (vaqt mintaqasidan qat'i nazar: 2099-yilgi sana = doimiy)
+const isPerm = (ad) => { if (!ad || ad.rent_status !== "busy" || !ad.rent_from) return false; const t = new Date(ad.rent_from); return String(ad.rent_from).startsWith("2099") || (!isNaN(t) && t.getUTCFullYear() >= 2099); };
+// 📵 Band paytida raqam yashiriladi (admin o'chirib qo'yishi mumkin: «rent_hide_phone»)
+const hidePhone = (ad, on = true) => on && !!ad && ad.deal_type === "rent" && ad.rent_status === "busy";
+function createRent({ CUR, hidePhoneOn = () => true }) {
   const money = (n, cur, short = true) => (cur === "USD" ? `${sp(n)}$` : CUR.fmtUzs(n, short));
   // Foydalanuvchi kiritgan shartlarni tekshirib, toza ob'ektga aylantirish
   function normalize(input, cat = "car") {
@@ -98,6 +105,7 @@ function createRent({ CUR }) {
   const dateLabel = (d) => { const t = new Date(d); return isNaN(t) ? "" : `${t.getDate()}-${UZ_MONTHS[t.getMonth()]}`; };
   function statusText(ad) {
     if (ad.rent_status === "busy") {
+      if (isPerm(ad)) return "🔴 Band (doimiy)";
       if (ad.rent_from && new Date(ad.rent_from) > new Date()) return `🔴 Band · ${dateLabel(ad.rent_from)}dan bo'sh`;
       return "🔴 Band";
     }
@@ -108,7 +116,11 @@ function createRent({ CUR }) {
     const r = parseRent(ad) || { prices: {}, cur: "UZS" };
     const cat = o.cat || "car";
     let c = o.head || "";
-    c += `🔑 <b>IJARAGA BERILADI</b> · ${statusText(ad)}\n`;
+    // Band bo'lsa — «IJARAGA BERILDI» (sotilgandagi «SOTILDI» kabi); bo'sh bo'lsa — «IJARAGA BERILADI · 🟢 Hozir bo'sh»
+    if (ad.rent_status === "busy") {
+      const back = !isPerm(ad) && ad.rent_from && new Date(ad.rent_from) > new Date() ? ` · 📅 ${dateLabel(ad.rent_from)}dan bo'sh` : "";
+      c += `🔑 <b>IJARAGA BERILDI</b> · 🔴 Band${back}\n`;
+    } else c += `🔑 <b>IJARAGA BERILADI</b> · ${statusText(ad)}\n`;
     if (cat !== "car") c += `${o.catEmoji} <b>${esc(o.catName).toUpperCase()}</b>\n`;
     c += `<b>${esc(ad.carDetails)}${ad.year ? `, ${esc(ad.year)}` : ""}</b>\n`;
     const top = priceLines(r).map((l) => `💰 ${l}`);
@@ -119,7 +131,8 @@ function createRent({ CUR }) {
     if (specs.length) c += esc(specs.join(" · ")) + "\n";
     const cond = conditions(r);
     if (cond.length) c += `<blockquote expandable>📋 <b>Shartlar:</b>\n${cond.map(([e, t]) => `${e} ${esc(t)}`).join("\n")}</blockquote>`;
-    c += `📞 <code>${esc(o.phone)}</code>\n`;
+    if (hidePhone(ad, hidePhoneOn())) c += `📵 <i>Mashina band — raqam bo'shaganda ko'rinadi${isPerm(ad) ? "" : ". Keyingi sanaga «Ijaraga so'rov» yuboring"}</i>\n`;
+    else c += `📞 <code>${esc(o.phone)}</code>\n`;
     c += `${["#ijara", o.catTag, o.modelTag, o.regionTag].filter(Boolean).join(" ")}\n`;
     if (ad.id) c += `🆔 ID: ${ad.id}\n`;
     c += `\n⚠️ <i>Mashinani ko'rmasdan oldindan to'lov qilmang. Ijara shartnomasini tuzing!</i>\n👉 <a href="${o.invite}">Kanalga obuna bo'lish</a>`;
@@ -135,12 +148,12 @@ function createRent({ CUR }) {
   // Ilova uchun (ad sahifasi, karta)
   function view(ad) {
     const r = parseRent(ad); if (!r) return null;
-    return { cur: r.cur, prices: r.prices, main: mainPeriod(r), short: short(ad), lines: priceLines(r), driver: r.driver, driverText: DRIVER[r.driver], deposit: r.deposit, depositText: r.deposit ? money(r.deposit, r.cur) : "zalogsiz", minDays: r.minDays, area: r.area, areaText: AREA[r.area] || "", conditions: conditions(r).map(([e, t]) => e + " " + t), status: ad.rent_status || "free", statusText: statusText(ad), from: ad.rent_from || null, raw: r };
+    return { cur: r.cur, prices: r.prices, main: mainPeriod(r), short: short(ad), lines: priceLines(r), driver: r.driver, driverText: DRIVER[r.driver], deposit: r.deposit, depositText: r.deposit ? money(r.deposit, r.cur) : "zalogsiz", minDays: r.minDays, area: r.area, areaText: AREA[r.area] || "", conditions: conditions(r).map(([e, t]) => e + " " + t), status: ad.rent_status || "free", statusText: statusText(ad), from: isPerm(ad) ? null : ad.rent_from || null, perm: isPerm(ad), raw: r };
   }
   return { normalize, priceFields, short, priceLines, conditions, caption, plain, view, statusText, parse: parseRent, mainPeriod, money };
 }
 
-module.exports = { createRent, PERIODS, PER_DAY, DRIVER, AREA, FUEL, DELIVERY, isRent, parseRent, mainPeriod };
+module.exports = { createRent, PERM, isPerm, hidePhone, PERIODS, PER_DAY, DRIVER, AREA, FUEL, DELIVERY, isRent, parseRent, mainPeriod };
 
 // =====================================================================
 // 🔑 IJARA XIZMATLARI: holat (bo'sh/band), ijaraga so'rov, eslatma, kanalda kunlik ro'yxat, bozor narxi
@@ -161,18 +174,18 @@ function createRentService(d) {
     const ad = await getAd(adId);
     if (!ad || ad.deal_type !== "rent") return { ok: false, error: "Ijara e'loni topilmadi" };
     if (userId !== ADMIN_ID && Number(ad.userId) !== Number(userId)) return { ok: false, error: "Bu e'lon sizniki emas" };
-    const st = status === "busy" ? "busy" : "free";
-    const f = st === "busy" ? ymd(from) : null;
+    const st = status === "busy" || status === "perm" ? "busy" : "free";
+    const f = status === "perm" ? PERM : st === "busy" ? ymd(from) : null;
     await db.execute("UPDATE ads SET rent_status = ?, rent_from = ?, rent_remind_at = NOW() WHERE id = ?", [st, f, adId]);
     ad.rent_status = st; ad.rent_from = f;
     if (ad.status === "active" && ad.channelMsgId) await d.refreshPost(ad).catch((e) => log("post:", e.message));
-    return { ok: true, status: st, from: f, text: RENT.statusText(ad) };
+    return { ok: true, status: st, from: f === PERM ? null : f, perm: f === PERM, text: RENT.statusText(ad) };
   }
-  const statusKb = (id) => new InlineKeyboard().text("🟢 Bo'sh", `rs:free:${id}`).text("🔴 Band", `rs:busy:${id}`).row().text("🔴 1 haftaga band", `rs:b7:${id}`).text("🔴 1 oyga band", `rs:b30:${id}`);
-  bot.callbackQuery(/^rs:(free|busy|b7|b30):(\d+)$/, async (ctx) => {
+  const statusKb = (id) => new InlineKeyboard().text("🟢 Bo'sh", `rs:free:${id}`).text("🔴 Band", `rs:busy:${id}`).row().text("🔴 1 haftaga band", `rs:b7:${id}`).text("🔴 1 oyga band", `rs:b30:${id}`).row().text("🔴 Doimiy band (o'zim bo'shataman)", `rs:perm:${id}`);
+  bot.callbackQuery(/^rs:(free|busy|b7|b30|perm):(\d+)$/, async (ctx) => {
     const [, k, id] = ctx.match;
     const from = k === "b7" ? new Date(Date.now() + 7 * 864e5) : k === "b30" ? new Date(Date.now() + 30 * 864e5) : null;
-    const r = await setStatus(Number(id), ctx.from.id, k === "free" ? "free" : "busy", from).catch((e) => ({ ok: false, error: e.message }));
+    const r = await setStatus(Number(id), ctx.from.id, k === "free" ? "free" : k === "perm" ? "perm" : "busy", from).catch((e) => ({ ok: false, error: e.message }));
     await ctx.answerCallbackQuery({ text: r.ok ? `Saqlandi: ${r.text}` : r.error, show_alert: !r.ok }).catch(() => {});
     if (r.ok) await ctx.editMessageText(`✅ E'lon #${id} holati: <b>${r.text}</b>\n<i>Kanaldagi post ham yangilandi.</i>`, { parse_mode: "HTML", reply_markup: statusKb(id) }).catch(() => {});
   });
@@ -183,6 +196,7 @@ function createRentService(d) {
     const ad = await getAd(adId);
     if (!ad || ad.deal_type !== "rent" || ad.status !== "active") return { ok: false, error: "E'lon faol emas" };
     if (Number(ad.userId) === Number(user.id)) return { ok: false, error: "Bu o'zingizning e'loningiz" };
+    if (isPerm(ad)) return { ok: false, error: "Mashina hozircha doimiy band — egasi bo'shatganda kanalda «🟢 Bo'sh» bo'ladi" };
     const r = RENT.parse(ad) || {};
     const n = Math.max(1, Math.min(365, parseInt(days, 10) || 1));
     if (r.minDays && n < r.minDays) return { ok: false, error: `Eng kam muddat — ${r.minDays} kun` };
@@ -268,7 +282,7 @@ function createRentService(d) {
   // ---- 🔔 Eslatma: haftada bir «hali bo'shmi?» ----
   async function remindTick() {
     if (!isAutoOn("rent_remind")) return 0;
-    const [rows] = await db.execute("SELECT id, userId, carDetails, year, rent_status, rent_from FROM ads WHERE deal_type = 'rent' AND status = 'active' AND (rent_remind_at IS NULL OR rent_remind_at < NOW() - INTERVAL 7 DAY) AND created_at < NOW() - INTERVAL 6 DAY LIMIT 30");
+    const [rows] = await db.execute("SELECT id, userId, carDetails, year, rent_status, rent_from FROM ads WHERE deal_type = 'rent' AND status = 'active' AND (rent_remind_at IS NULL OR rent_remind_at < NOW() - INTERVAL 7 DAY) AND created_at < NOW() - INTERVAL 6 DAY AND NOT (COALESCE(rent_status,'free') = 'busy' AND rent_from >= '2099-01-01') LIMIT 30"); // doimiy band — eslatma yo'q
     let n = 0;
     for (const a of rows) {
       await db.execute("UPDATE ads SET rent_remind_at = NOW() WHERE id = ?", [a.id]).catch(() => {});
@@ -360,6 +374,7 @@ function createRentService(d) {
   // Bugun band bo'lsa — holat «🔴 Band» (keyingi bo'sh kungacha), aks holda «🟢 Bo'sh»
   async function syncToday(ad) {
     if (!calOn()) return;
+    if (isPerm(ad)) return; // 🔴 doimiy band — kalendar holatni o'zgartirmaydi
     const days = await busyDays(ad.id);
     const today = ymd(new Date());
     let st = "free", from = null;

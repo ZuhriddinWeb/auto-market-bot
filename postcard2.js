@@ -52,7 +52,9 @@ function ribbons(list, x = 32, y = 32) {
   for (const r of list || []) { const w = tw(r.text, 28) + 48; s += `<rect x="${x}" y="${yy}" width="${w}" height="58" rx="29" fill="${r.bg}"/>${T(x + w / 2, yy + 39, r.text, { size: 28, w: 800, fill: "#fff", a: "middle", ls: 1 })}`; yy += 70; }
   return s;
 }
-const stamp = (cx, cy) => `<g transform="translate(${cx},${cy}) rotate(-14)"><rect x="-300" y="-82" width="600" height="164" rx="22" fill="#fff" fill-opacity="0.15" stroke="${C.red}" stroke-width="12"/>${T(0, 40, "SOTILDI", { size: 118, w: 800, fill: C.red, a: "middle", ls: 8 })}</g>`;
+const stamp = (cx, cy, kind = "sold") => kind === "rent"
+  ? `<g transform="translate(${cx},${cy}) rotate(-14)"><rect x="-320" y="-122" width="640" height="244" rx="22" fill="#fff" fill-opacity="0.15" stroke="#6d3fd6" stroke-width="12"/>${T(0, -14, "IJARAGA", { size: 96, w: 800, fill: "#6d3fd6", a: "middle", ls: 6 })}${T(0, 86, "BERILDI", { size: 96, w: 800, fill: "#6d3fd6", a: "middle", ls: 6 })}</g>`
+  : `<g transform="translate(${cx},${cy}) rotate(-14)"><rect x="-300" y="-82" width="600" height="164" rx="22" fill="#fff" fill-opacity="0.15" stroke="${C.red}" stroke-width="12"/>${T(0, 40, "SOTILDI", { size: 118, w: 800, fill: C.red, a: "middle", ls: 8 })}</g>`;
 const frameRect = (color) => `<rect x="6" y="6" width="${W - 12}" height="${H - 12}" rx="6" fill="none" stroke="${color}" stroke-width="12"/>`;
 const BADGE = { cheap: ["#16a34a", "#fff"], market: ["rgba(255,255,255,.18)", "#fff"], drop: ["#0a6fe0", "#fff"], sold: ["#6b7280", "#fff"] };
 const extraTile = (sl, n) => n > 0 ? `<rect x="${sl.left}" y="${sl.top}" width="${sl.width}" height="${sl.height}" fill="#091019" opacity="0.5"/>${T(sl.left + sl.width / 2, sl.top + sl.height / 2 + 24, `+${n}`, { size: 68, w: 800, fill: "#fff", a: "middle" })}` : "";
@@ -83,7 +85,7 @@ const premium = {
     });
     // tepada: logo
     s += logo(40, 36, 56, true) + brandText(110, 78, 34, true);
-    if (o.sold) s += stamp(W / 2, 470);
+    if (o.sold) s += stamp(W / 2, 470, o.stamp);
     if (o.ribbons && o.ribbons.length) s += ribbons(o.ribbons, 40, 112);
     // pastki ma'lumot
     const y0 = H - 330;
@@ -129,7 +131,7 @@ const meterCard = {
     const PH = this.PH;
     let s = `<svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">`;
     if (n >= 3 && o.extra > 0) s += extraTile(this.slots(3)[2], o.extra);
-    if (o.sold) s += stamp(W / 2, PH / 2);
+    if (o.sold) s += stamp(W / 2, PH / 2, o.stamp);
     if (o.ribbons && o.ribbons.length) s += ribbons(o.ribbons);
     s += `<rect x="0" y="${PH}" width="${W}" height="${H - PH}" fill="#f4f6fa"/>`;
     // sarlavha va narx
@@ -181,11 +183,13 @@ const brandFrame = {
     let s = `<svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">`;
     // tepa: logo + SOTILADI
     s += logo(40, 34, 60, true) + brandText(116, 80, 38, true);
-    const tag = o.sold ? "SOTILDI" : "SOTILADI", tw2 = tw(tag, 30) + 60;
-    s += `<rect x="${W - 40 - tw2}" y="38" width="${tw2}" height="56" rx="28" fill="${o.sold ? C.red : C.gold}"/>${T(W - 40 - tw2 / 2, 76, tag, { size: 30, w: 800, fill: o.sold ? "#fff" : C.ink, a: "middle", ls: 2 })}`;
+    // ijara e'lonida «SOTILADI» emas: «IJARAGA» / «IJARADA»
+    const tag = o.isRent ? (o.sold ? "IJARADA" : "IJARAGA") : o.sold ? "SOTILDI" : "SOTILADI", tw2 = tw(tag, 30) + 60;
+    const tagBg = o.isRent ? "#6d3fd6" : o.sold ? C.red : C.gold, tagFg = o.isRent || o.sold ? "#fff" : C.ink;
+    s += `<rect x="${W - 40 - tw2}" y="38" width="${tw2}" height="56" rx="28" fill="${tagBg}"/>${T(W - 40 - tw2 / 2, 76, tag, { size: 30, w: 800, fill: tagFg, a: "middle", ls: 2 })}`;
     // rasm ramkalari
     this.slots(n).forEach((sl, i, arr) => { if (i === arr.length - 1 && n > arr.length && o.extra > 0) s += `<rect x="${sl.left}" y="${sl.top}" width="${sl.width}" height="${sl.height}" rx="${sl.round}" fill="#000" opacity="0.45"/>${T(sl.left + sl.width / 2, sl.top + sl.height / 2 + 22, `+${o.extra}`, { size: 64, w: 800, fill: "#fff", a: "middle" })}`; });
-    if (o.sold) s += stamp(W / 2, 508);
+    if (o.sold) s += stamp(W / 2, 508, o.stamp);
     if (o.ribbons && o.ribbons.length) s += ribbons(o.ribbons.filter((r) => !/SOTILDI/.test(r.text)), 64, 152);
     if (o.badge && o.badge.text && !o.sold) {
       const bw = tw(o.badge.text, 26) + 56, [bg] = BADGE[o.badge.tone] || ["#fff"];
