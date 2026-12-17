@@ -858,6 +858,11 @@ function postStyle() { return capStyle(); }
 const styleName = () => `🖼 ${IMG_STYLES[imgStyle()]} + 📝 ${CAP_STYLES[capStyle()]}`;
 const adDealCache = new Map(); // adId -> "sale" | "rent" (kanal tugmalari uchun: ijarada «Ijaraga so'rov»)
 const adOwnerCache = new Map(); // adId -> userId («Narx taklif» tugmasi admin e'lonlarida chiqmasligi uchun)
+// 🏘 Tumanlar (districts.js): e'londa «Andijon, Asaka tumani» va #Asaka — mahalliy guruhlarga ulashish uchun
+const DIST = require("./districts").createDistricts({ getSetting: (k) => botSettings.get(k) });
+const distOn = () => isAutoOn("district");
+const placeTxt = (ad) => (distOn() && ad.district ? DIST.place(ad.region, ad.district) : String(ad.region || ""));
+const distTag = (ad) => (distOn() && ad.district ? DIST.tag(ad.district, ad.region) : "");
 const hashTag = (v) => { const t = String(v || "").replace(/[^\p{L}\p{N}_]+/gu, "_").replace(/^_+|_+$/g, ""); return t && !/^\d+$/.test(t) ? `#${t}` : ""; };
 const phoneFmt = (v) => { const d = String(v || "").replace(/\D/g, ""); return d.length === 12 ? `+${d.slice(0, 3)}\u00a0${d.slice(3, 5)}\u00a0${d.slice(5, 8)}\u00a0${d.slice(8, 10)}\u00a0${d.slice(10)}` : d ? `+${d}` : ""; };
 const isFilled = (v) => !!v && !["Ko'rsatilmagan", "Кўрсатилмаган", "Yo'q", "Йўқ", ""].includes(String(v).trim());
@@ -899,7 +904,7 @@ async function dealerBadgeOf(ad) {
 async function buildRentCaption(ad) {
   const head = vipHeader(ad) + (await dealerBadgeOf(ad));
   const cat = adCat(ad);
-  return RENT.caption(ad, { head, cat, catEmoji: CATS[cat].emoji, catName: CATS[cat].name, catTag: CATS[cat].tag, modelTag: hashTag(modelTagName(ad)), regionTag: hashTag(ad.region),
+  return RENT.caption(ad, { head, cat, catEmoji: CATS[cat].emoji, catName: CATS[cat].name, catTag: CATS[cat].tag, modelTag: hashTag(modelTagName(ad)), regionTag: [hashTag(ad.region), distTag(ad)].filter(Boolean).join(" "),
     mileage: mileageTxt(ad), capacity: capacityTxt(ad), phone: phoneFmt(ad.phone) + (ad.phone2 ? ", " + phoneFmt(ad.phone2) : ""), invite: inviteLink() });
 }
 async function buildChannelCaptionNew(ad, style) {
@@ -923,7 +928,7 @@ async function buildChannelCaptionNew(ad, style) {
   if (isFilled(ad.nasiya)) extra.push(`💳 Nasiya: ${escapeHtml(ad.nasiya)}`);
   if (ad.dealer_offer) extra.push(`🎁 <b>Maxsus taklif:</b> ${escapeHtml(ad.dealer_offer)}`);
   const g = market.transGroup(ad.transmission);
-  const tags = [CATS[cat].tag, hashTag(modelTagName(ad)), hashTag(ad.region), g ? (g === "A" ? "#Avtomat" : "#Mexanika") : ""].filter(Boolean).join(" ");
+  const tags = [CATS[cat].tag, hashTag(modelTagName(ad)), hashTag(ad.region), distTag(ad), g ? (g === "A" ? "#Avtomat" : "#Mexanika") : ""].filter(Boolean).join(" ");
   const phone = phoneFmt(ad.phone) + (ad.phone2 ? `</code>, <code>${phoneFmt(ad.phone2)}` : ""); // ☎️ 2-raqam (ixtiyoriy)
   const invite = inviteLink();
   let c;
@@ -932,7 +937,7 @@ async function buildChannelCaptionNew(ad, style) {
   const idLine = ad.id ? `🆔 ID: ${ad.id}` : "";
   if (style === "3" || style === "4") {
     // 📋 Jadval: ma'lumotlar bir xil kenglikdagi harflarda — ustunlar tekis turadi
-    const rows = [["Yili", ad.year], [kmLabel, mileageTxt(ad)], ["Yuk", cap], ["Karobka", ad.transmission], ["Yoqilg'i", ad.fuel], ["Rangi", ad.color], ["Kraska", ad.paint], ["Viloyat", ad.region]]
+    const rows = [["Yili", ad.year], [kmLabel, mileageTxt(ad)], ["Yuk", cap], ["Karobka", ad.transmission], ["Yoqilg'i", ad.fuel], ["Rangi", ad.color], ["Kraska", ad.paint], [distOn() && ad.district ? "Joyi" : "Viloyat", placeTxt(ad)]]
       .filter((r) => r[1] && String(r[1]).trim() && r[1] !== "—").map((r) => [r[0], String(r[1]).trim().slice(0, 18)]);
     const w1 = Math.max(...rows.map((r) => r[0].length)), w2 = Math.max(...rows.map((r) => r[1].length));
     const table = style === "3"
@@ -960,7 +965,7 @@ async function buildChannelCaptionNew(ad, style) {
     c = head + catHead + `<b>${car} · ${escapeHtml(ad.year)}</b>\n`;
     c += drop ? `💰 <s>${OLD}</s> <b>${P}</b> 📉\n` : `💰 <b>${P}</b>${verdict ? "  ·  " + verdict : ""}\n`;
     const l1 = [`🗓 ${escapeHtml(ad.year)}`, `${cat === "special" ? "⏱" : "🛣"} ${km}`, cap ? `🏋️ ${escapeHtml(cap)}` : `⚙️ ${tr}`].filter(Boolean).join("  ·  ");
-    const l2 = [`⛽ ${fuel}`, isFilled(ad.color) || isFilled(ad.paint) ? `🎨 ${[ad.color, ad.paint].filter(isFilled).map(escapeHtml).join(", ").toLowerCase().replace(/^./, (x) => x.toUpperCase())}` : "", ad.region ? `📍 ${escapeHtml(ad.region)}` : ""].filter(Boolean).join("  ·  ");
+    const l2 = [`⛽ ${fuel}`, isFilled(ad.color) || isFilled(ad.paint) ? `🎨 ${[ad.color, ad.paint].filter(isFilled).map(escapeHtml).join(", ").toLowerCase().replace(/^./, (x) => x.toUpperCase())}` : "", ad.region ? `📍 ${escapeHtml(placeTxt(ad))}` : ""].filter(Boolean).join("  ·  ");
     c += `\n${l1}\n${l2}\n`;
     if (extra.length) c += `<blockquote expandable>${extra.join("\n")}</blockquote>`;
     c += `\n📞 <code>${phone}</code>\n${tags}${ad.id ? `${tags ? " · " : ""}🆔 ${ad.id}` : ""}\n`;
@@ -978,7 +983,7 @@ async function buildChannelCaptionNew(ad, style) {
     c += `\n<b>Asosiy:</b> ${kmTxt} · ${tr} · ${fuel}\n`;
     const hol = [isFilled(ad.color) ? escapeHtml(ad.color).toLowerCase() + " rang" : "", isFilled(ad.paint) ? "kraska " + escapeHtml(ad.paint).toLowerCase() : ""].filter(Boolean).join(", ");
     if (hol) c += `<b>Holati:</b> ${hol}\n`;
-    if (ad.region) c += `<b>Joyi:</b> ${escapeHtml(ad.region)}\n`;
+    if (ad.region) c += `<b>Joyi:</b> ${escapeHtml(placeTxt(ad))}\n`;
     if (extra.length) c += `<blockquote expandable>${extra.join("\n")}</blockquote>`;
     c += `\n📞 <code>${phone}</code>\n${tags ? tags + "\n" : ""}${ad.id ? `🆔 ID: ${ad.id}` : ""}\n\n${SAFE_WARN}\n👉 <a href="${invite}">Kanalga obuna bo'lish</a>`;
   } else if (style === "C") {
@@ -987,7 +992,7 @@ async function buildChannelCaptionNew(ad, style) {
     const L = [`${escapeHtml(ad.year)}-yil, ${cat === "special" ? "ishlagan: " + km : km + " yurgan"}`, cap ? `Yuk ko'tarish: ${escapeHtml(cap)}` : "",
       `${tr ? tr + " karobka" : ""}${tr && fuel ? ", " : ""}${fuel ? fuel.toLowerCase() : ""}`,
       [isFilled(ad.color) ? escapeHtml(ad.color) + " rang" : "", isFilled(ad.paint) ? "kraskasi " + escapeHtml(ad.paint).toLowerCase() : ""].filter(Boolean).join(", "),
-      ad.region ? `${escapeHtml(ad.region)}${/sh\.|vil\./.test(ad.region) ? "" : " viloyati"}` : "",
+      ad.region ? `${escapeHtml(ad.region)}${/sh\.|vil\./.test(ad.region) ? "" : " viloyati"}${distOn() && ad.district ? ", " + escapeHtml(DIST.label(ad.district)) : ""}` : "",
       isFilled(ad.barter) ? `Barter: ${escapeHtml(ad.barter)}` : "", isFilled(ad.nasiya) ? `Nasiyaga beriladi: ${escapeHtml(ad.nasiya)}` : ""].filter((x) => x && x.trim());
     c += L.map((x) => `✅ ${x}`).join("\n") + "\n\n";
     const verdict = mk ? (mk.kind === "cheap" ? ` — 🔥 bozordan ${Math.abs(mk.diff)}% arzon` : mk.kind === "market" ? " — 👍 bozor narxida" : "") : "";
@@ -1047,7 +1052,7 @@ async function buildChannelCaption(ad) {
   c += recentDrop(ad)
     ? `💰 Narxi: <s>${ad.price_uzs ? CUR.fmtUzs(CUR.toUzs(ad.old_price), true) : formatNum(ad.old_price) + " $"}</s> <b>${priceTxt(ad)} 📉</b>\n`
     : `💰 Narxi: ${priceTxt(ad)}${await getPriceBadge(ad.carDetails, ad.price, ad.year, ad)}\n`;
-  c += `☎️ +${ad.phone}${ad.phone2 ? ", +" + ad.phone2 : ""}\n🚩 #${String(ad.region || "").replace(/\s+/g, "_")}\n\n` +
+  c += `☎️ +${ad.phone}${ad.phone2 ? ", +" + ad.phone2 : ""}\n🚩 #${String(ad.region || "").replace(/\s+/g, "_")}${distTag(ad) ? " " + distTag(ad) : ""}\n\n` +
     `${SAFE_WARN}\n\n👉 ${inviteLink()}`;
   return addPriceVoteLine(c);
 }
@@ -2091,7 +2096,7 @@ function buildAdCaption(ad, priceBadge = "") {
   if (ad.barter && ad.barter !== "Yo'q") caption += `🔄 <b>Barter:</b> ${ad.barter}\n`;
   if (ad.nasiya && ad.nasiya !== "Yo'q") caption += `💳 <b>Nasiya:</b> ${ad.nasiya}\n`;
   if (ad.dealer_offer) caption += `\n🎁 <b>MAXSUS TAKLIF:</b>\n${ad.dealer_offer}\n`;
-  caption += `💰 <b>Narxi:</b> ${priceTxt(ad)}${priceBadge}\n☎️ <b>Tel:</b> +${ad.phone}${ad.phone2 ? ", +" + ad.phone2 : ""}\n🚩 <b>Viloyat:</b> ${ad.region}`;
+  caption += `💰 <b>Narxi:</b> ${priceTxt(ad)}${priceBadge}\n☎️ <b>Tel:</b> +${ad.phone}${ad.phone2 ? ", +" + ad.phone2 : ""}\n🚩 <b>Viloyat:</b> ${placeTxt(ad)}`;
   if (ad.videoId) caption += `\n🎥 <i>(Ushbu e'londa video-obzor mavjud!)</i>`;
   return caption;
 }
@@ -2180,6 +2185,7 @@ async function submitNewAdToAdmin({ ad, userId, firstName, source = "bot", recei
   if (ad.price_uzs) await db.execute("UPDATE ads SET price_uzs = ? WHERE id = ?", [ad.price_uzs, adId]).catch(() => {});
   if (adCat(ad) !== "car" || ad.capacity || ad.hours) await db.execute("UPDATE ads SET category = ?, capacity = ?, hours = ? WHERE id = ?", [adCat(ad), ad.capacity || null, ad.hours || null, adId]).catch(() => {});
   if (ad.phone2) await db.execute("UPDATE ads SET phone2 = ? WHERE id = ?", [ad.phone2, adId]).catch(() => {});
+  if (ad.district) await db.execute("UPDATE ads SET district = ? WHERE id = ?", [ad.district, adId]).catch(() => {}); // 🏘
   if (isNasAd(ad)) { const n = NAS.parse(ad), pf = NAS.priceFields(n); await db.execute("UPDATE ads SET nasiya_json = ?, price_is_cash = ?, nas_down = ? WHERE id = ?", [JSON.stringify(n), pf.price_is_cash, pf.down_pct, adId]).catch(() => {}); }
   if (isRentAd(ad)) await db.execute("UPDATE ads SET deal_type = 'rent', rent_json = ?, rent_status = 'free' WHERE id = ?", [JSON.stringify(ad.rent_json && typeof ad.rent_json === "object" ? ad.rent_json : RENT.parse(ad) || {}), adId]).catch(() => {});
   const paidText = receiptFileId ? `\n💳 <b>Pullik e'lon: ${somFmt(getPrice("ad"))}</b> — chek pastda. Qabul qilsangiz, to'lov tasdiqlangan bo'ladi.` : "";
@@ -2554,7 +2560,7 @@ async function changeAdPrice({ adId, userId, newPrice }) {
     `🆔 ID: ${ad.id}\n${CATS[adCat(ad)].emoji} ${adCat(ad) === "car" ? "Mashina" : CATS[adCat(ad)].name}: ${ad.carDetails}\n📅 Yili: ${ad.year}\n` +
     (adCat(ad) === "special" ? `⏱ Ishlagan: ${mileageTxt(ad)}\n` : `👣 Probeg: ${kmText(ad.probeg)}\n`) + (capacityTxt(ad) ? `🏋️ Yuk ko'tarish: ${capacityTxt(ad)}\n` : "") +
     `💎 Kraskasi: ${ad.paint}\n🎨 Rangi: ${ad.color}\n✅ Karobka: ${ad.transmission}\n` +
-    `⛽ Yoqilg'i: ${ad.fuel}\n💰 Narxi: <s>${priceTxt(ad, "short")}</s> <b>${priceTxt({ price: newPrice, price_uzs: newUzs }, "short")} 📉</b>\n☎️ +${ad.phone}\n🚩 #${String(ad.region).replace(/\s+/g, "_")}\n\n` +
+    `⛽ Yoqilg'i: ${ad.fuel}\n💰 Narxi: <s>${priceTxt(ad, "short")}</s> <b>${priceTxt({ price: newPrice, price_uzs: newUzs }, "short")} 📉</b>\n☎️ +${ad.phone}\n🚩 #${String(ad.region).replace(/\s+/g, "_")}${distTag(ad) ? " " + distTag(ad) : ""}\n\n` +
     `${SAFE_WARN}\n\n👉 ${inviteLink()}`);
   const channelMarkup = AD_CHANNEL_MARKUP(ad.id, ad.channelMsgId);
   // Kanal posti: kartochkada narx rasmning o'zida; «Narxi tushdi» belgisi yoqilgan bo'lsa — rasm ham yangilanadi
@@ -2662,6 +2668,7 @@ async function submitAdEditToAdmin({ adId, ad, userId, firstName, source = "bot"
   const editId = result.insertId;
   await db.execute("UPDATE ad_edits SET nasiya_json = ? WHERE editId = ?", [isNasAd(ad) ? JSON.stringify(NAS.parse(ad)) : null, editId]).catch(() => {});
   await db.execute("UPDATE ad_edits SET price_uzs = ?, category = ?, capacity = ?, hours = ?, deal_type = ?, rent_json = ?, phone2 = ? WHERE editId = ?", [ad.price_uzs || null, adCat(ad), ad.capacity || null, ad.hours || null, isRentAd(ad) ? "rent" : "sale", isRentAd(ad) ? JSON.stringify(RENT.parse(ad) || {}) : null, ad.phone2 || null, editId]).catch(() => {});
+  await db.execute("UPDATE ad_edits SET district = ? WHERE editId = ?", [ad.district || null, editId]).catch(() => {}); // 🏘
 
   // Kollaj yasalmasa (Telegram'dan yuklab bo'lmasa) — birinchi rasm file_id bilan yuboriladi, e'lon yo'qolmaydi
   let adminCollage = null;
@@ -3193,6 +3200,7 @@ AUTO_POSTS.push({ key: "rent_hide_phone", group: "tizim", btn: "Band paytida raq
 AUTO_POSTS.push({ key: "rent_requests", group: "tizim", btn: "Ijaraga so'rov tugmasi", title: "🔑 Ijara postida «Ijaraga so'rov»: sana va kunni tanlab egasiga yuboradi, rozi bo'lsa raqamlar almashadi", when: "ijara postida" });
 AUTO_POSTS.push({ key: "nasiya_deal", group: "tizim", btn: "«Nasiyaga beraman» bo'limi", title: "💳 E'lon berishda «Sotaman | Nasiyaga | Ijaraga»: naqd/nasiya narxi, boshlang'ich, muddat (60 oygacha), shartlar. Bozorda «Nasiyaga» filtri", when: "e'lon berishda" });
 AUTO_POSTS.push({ key: "rent_calendar", group: "tizim", btn: "Ijara kalendari", title: "📅 Ijara e'lonida band kunlar kalendari: egasi kunlarni belgilaydi, qabul qilingan so'rovlar o'zi band bo'ladi, band kunlarga so'rov yuborib bo'lmaydi", when: "ijara e'lonida" });
+AUTO_POSTS.push({ key: "district", group: "tizim", btn: "Tuman tanlash", title: "🏘 E'lon berishda viloyatdan keyin tuman/shahar ham tanlanadi (ixtiyoriy). Postda «Andijon, Asaka tumani» va #Asaka xeshtegi, ilovada tuman bo'yicha qidiruv. Ro'yxatga qo'shish: /tuman", when: "e'lon berish" });
 AUTO_POSTS.push({ key: "brand_row", group: "tizim", btn: "Markalar bir qatorda (suriladi)", title: "↔️ Ilova bosh sahifasida markalar 2 qator to'r o'rniga bitta suriladigan qatorda — pastda ko'proq e'lon ko'rinadi. O'chirilsa — eski 2 qatorli ko'rinish", when: "ilova bosh sahifasi" });
 AUTO_POSTS.push({ key: "credit_calc", group: "tizim", btn: "E'londa kredit kalkulyatori", title: "💳 Sotuv e'lonida «Kredit / bo'lib to'lash: oyiga qancha?» hisobi (foiz: /kredit buyrug'i bilan)", when: "e'lon sahifasida" });
 AUTO_POSTS.push({ key: "rent_remind", group: "tizim", btn: "Ijara: «hali bo'shmi?» eslatma", title: "🔔 Ijara e'loni egasiga haftada bir marta «mashina hali bo'shmi?» — 🟢 Bo'sh / 🔴 Band", when: "har 7 kunda" });
@@ -3494,6 +3502,27 @@ bot.callbackQuery(/^(pi|pc)_set:([0-9a-zA-Z])$/, async (ctx) => {
   await showAutoPosts(ctx);
 });
 // 🎉 «Sotildi» xabari: rasm / matn, namuna, eskilarini yangilash
+// 🏘 /tuman — ro'yxatda yo'q tuman/shaharni qo'shish yoki o'chirish (faqat admin)
+//   /tuman Andijon | Yangi tuman   — qo'shish
+//   /tuman - Andijon | Yangi tuman — o'chirish (faqat admin qo'shganlari)
+bot.command("tuman", async (ctx) => {
+  if (ctx.from.id !== ADMIN_ID) return;
+  const arg = String(ctx.match || "").trim();
+  let extra = {}; try { extra = JSON.parse(botSettings.get("tuman:extra") || "{}") || {}; } catch (e) {}
+  if (!arg) {
+    const lines = Object.entries(extra).filter(([, l]) => l.length).map(([r, l]) => `• ${escapeHtml(r)}: ${l.map(escapeHtml).join(", ")}`);
+    return ctx.reply(`🏘 <b>Tumanlar ro'yxati</b>\nAsosiy ro'yxatda 14 viloyat bo'yicha ${Object.values(DIST.DISTRICTS).reduce((a, l) => a + l.length, 0)} ta tuman va shahar bor.\n\n` +
+      `➕ Qo'shish: <code>/tuman Andijon | Yangi tuman</code>\n➖ O'chirish: <code>/tuman - Andijon | Yangi tuman</code>\n\n` +
+      (lines.length ? `<b>Siz qo'shganlar:</b>\n${lines.join("\n")}` : "<i>Hozircha qo'shimcha yo'q.</i>"), { parse_mode: "HTML" });
+  }
+  const del = arg.startsWith("-");
+  const [r, d] = arg.replace(/^-\s*/, "").split("|").map((x) => x.trim());
+  if (!catalog.AD_OPTIONS.regions.includes(r) || !d) return ctx.reply(`❗️ Format: /tuman Viloyat | Tuman\nViloyatlar: ${catalog.AD_OPTIONS.regions.join(", ")}`);
+  const l = extra[r] || [];
+  if (del) extra[r] = l.filter((x) => x !== d); else if (!DIST.list(r).includes(d)) extra[r] = [...l, d.slice(0, 60)];
+  await setBotSetting("tuman:extra", JSON.stringify(extra));
+  return ctx.reply(del ? `🗑 «${d}» olib tashlandi (${r}).` : `✅ «${d}» qo'shildi (${r}). Endi e'lon berishda chiqadi.`);
+});
 bot.callbackQuery(/^(si|sc)_set:([0-9a-zA-Z])$/, async (ctx) => {
   if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {});
   const ok = await soldPost.set(ctx.match[1] === "si" ? "img" : "cap", ctx.match[2]).catch(() => false);
@@ -5363,6 +5392,7 @@ async function createAdConversation(conversation, ctx) {
       if (ad.rent_json) ad._ri = JSON.parse(JSON.stringify(ad.rent_json));
       ad.phone = existingAd.phone;
       ad.region = existingAd.region;
+      ad.district = existingAd.district || null; // 🏘
       ad.photos = existingAd.photoId.split(",");
       ad.history = existingAd.history;
       ad.barter = existingAd.barter;
@@ -5929,14 +5959,44 @@ else if (step === "MODEL") {
         if (res.callbackQuery?.data === "cancel_ad") break;
         if (res.callbackQuery?.data === "back_PHONE") { step = "PHONE"; await safeAnswerCbq(res); await deleteMsgs(ctx, chatToClean); continue; }
 
-        ad.region = res.callbackQuery ? res.callbackQuery.data.split(":")[1] : res.message.text;
+        const newRegion = res.callbackQuery ? res.callbackQuery.data.split(":")[1] : res.message.text;
+        if (newRegion !== ad.region) ad.district = null;
+        ad.region = newRegion;
+        await safeAnswerCbq(res);
+        await deleteMsgs(ctx, chatToClean);
+        step = distOn() && DIST.list(ad.region).length ? "DISTRICT" : isEditing ? "PREVIEW" : "HISTORY";
+      }
+
+      // 🏘 Tuman / shahar (viloyatga qarab) — ixtiyoriy
+      else if (step === "DISTRICT") {
+        const list = DIST.list(ad.region);
+        const kb = new InlineKeyboard();
+        list.forEach((d, i) => { kb.text(`${ad.district === d ? "✅ " : ""}${d}`, `dst:${i}`); if ((i + 1) % 3 === 0) kb.row(); });
+        kb.row().text("⏭ O'tkazib yuborish", "dst:-").row().text("🔙 Orqaga", "back_REGION").text("❌ Bekor", "cancel_ad");
+        msgPrompt = await ctx.reply(`🏘 <b>${escapeHtml(ad.region)}</b> — tuman yoki shaharni tanlang:\n<i>Xaridorlar e'loningizni o'z tumani bo'yicha topadi, postda #tuman xeshtegi chiqadi — tanishlaringiz guruhiga ulashish oson.</i>`, { reply_markup: kb, parse_mode: "HTML" });
+        chatToClean.push(msgPrompt.message_id);
+        const res = await conversation.waitFor(["callback_query:data", "message:text"]);
+        if (res.message) chatToClean.push(res.message.message_id);
+        if (res.message?.text && cancelTexts.includes(res.message.text)) { await deleteMsgs(ctx, chatToClean); return ctx.reply("❌ <b>Jarayon to'xtatildi.</b>\n\n💡 Tanlagan bo'limingizni ochish uchun pastdagi tugmani <b>yana bir marta bosing.</b>", { reply_markup: mainMenu, parse_mode: "HTML" }); }
+        if (res.callbackQuery?.data === "cancel_ad") break;
+        if (res.callbackQuery?.data === "back_REGION") { step = "REGION"; await safeAnswerCbq(res); await deleteMsgs(ctx, chatToClean); continue; }
+        const d = res.callbackQuery?.data || "";
+        if (d === "dst:-") ad.district = null;
+        else if (/^dst:\d+$/.test(d)) ad.district = list[Number(d.slice(4))] || null;
+        else if (res.message?.text) {
+          // Matn bilan yozsa — ro'yxatdan mosini qidiramiz
+          const t = res.message.text.trim().toLowerCase().replace(/['ʻʼ`’]/g, "");
+          const hit = list.find((x) => x.toLowerCase().replace(/['ʻʼ`’]/g, "").startsWith(t.replace(/\s+(tumani|sh\.?|shahri)$/, "")));
+          if (!hit) { const m = await ctx.reply("❗️ Bunday tuman topilmadi. Ro'yxatdan tanlang yoki «O'tkazib yuborish» ni bosing."); chatToClean.push(m.message_id); continue; }
+          ad.district = hit;
+        }
         await safeAnswerCbq(res);
         await deleteMsgs(ctx, chatToClean);
         step = isEditing ? "PREVIEW" : "HISTORY";
       }
 
       else if (step === "HISTORY") {
-        const kb = new InlineKeyboard().text("O'tkazib yuborish", "skip_history").row().text("🔙 Orqaga", "back_REGION").text("❌ Bekor", "cancel_ad");
+        const kb = new InlineKeyboard().text("O'tkazib yuborish", "skip_history").row().text("🔙 Orqaga", distOn() && DIST.list(ad.region).length ? "back_DISTRICT" : "back_REGION").text("❌ Bekor", "cancel_ad");
         msgPrompt = await ctx.reply(
           "🛠 <b>Mashina tarixi va xizmat ko'rsatish holati:</b>\n\n" +
           "<i>Xaridorlar ishonchini oshirish uchun mashinaga qanday qaralganini yozing. Masalan:\n" +
@@ -5951,6 +6011,7 @@ else if (step === "MODEL") {
 
         if (res.callbackQuery?.data === "cancel_ad") break;
         if (res.callbackQuery?.data === "back_REGION") { step = "REGION"; await safeAnswerCbq(res); await deleteMsgs(ctx, chatToClean); continue; }
+        if (res.callbackQuery?.data === "back_DISTRICT") { step = "DISTRICT"; await safeAnswerCbq(res); await deleteMsgs(ctx, chatToClean); continue; }
 
         ad.history = res.callbackQuery?.data === "skip_history" ? "Ko'rsatilmagan" : res.message.text;
         await safeAnswerCbq(res);
@@ -6168,7 +6229,7 @@ else if (step === "PREVIEW") {
           .text("✏️ Marka", "edit_BRAND").text("✏️ Model", "edit_MODEL").text("✏️ Yili", "edit_YEAR").row()
           .text("✏️ Probeg", "edit_PROBEG").text("✏️ Kraska", "edit_PAINT").text("✏️ Rang", "edit_COLOR").row()
           .text("✏️ Korobka", "edit_TRANS").text("✏️ Yoqilg'i", "edit_FUEL").text("✏️ Narx", "edit_PRICE").row()
-          .text("✏️ Raqam", "edit_PHONE").text("✏️ Viloyat", "edit_REGION").row()
+          .text("✏️ Raqam", "edit_PHONE").text("✏️ Viloyat/tuman", "edit_REGION").row()
           .text("⚡️ Shoshilinch", "edit_URGENT").text("📸🎥 Rasm/Video", "edit_MEDIA").row()
           .text("❌ Bekor qilish", "cancel_ad");
 
@@ -8167,6 +8228,7 @@ bot.callbackQuery(/^approve_edit:(\d+)/, async (ctx) => {
         [editData.carDetails, editData.brand_id || null, editData.model_id || null, editData.year, editData.probeg, editData.paint, editData.color, editData.transmission, editData.fuel, editData.price, editData.phone, editData.region, editData.photoId, editData.history || "Ko'rsatilmagan", editData.barter || "Yo'q", editData.nasiya || "Yo'q", editData.dealer_offer || null, editData.videoId || null, oldAd.id]
     );
     await db.execute("UPDATE ads SET price_uzs = ?, category = ?, capacity = ?, hours = ?, phone2 = ? WHERE id = ?", [editData.price_uzs || null, adCat(editData), editData.capacity || null, editData.hours || null, editData.phone2 || null, oldAd.id]).catch(() => {});
+    await db.execute("UPDATE ads SET district = ? WHERE id = ?", [editData.district || null, oldAd.id]).catch(() => {}); // 🏘
     if (editData.deal_type === "rent") await db.execute("UPDATE ads SET deal_type = 'rent', rent_json = ? WHERE id = ?", [editData.rent_json, oldAd.id]).catch(() => {});
     { const n = editData.nasiya_json ? NAS.parse(editData) : null, pf = n ? NAS.priceFields(n) : null; // 💳 nasiya qo'shildi/olib tashlandi
       await db.execute("UPDATE ads SET nasiya_json = ?, price_is_cash = ?, nas_down = ? WHERE id = ?", [n ? JSON.stringify(n) : null, pf ? pf.price_is_cash : 1, pf ? pf.down_pct : null, oldAd.id]).catch(() => {}); }
@@ -9518,6 +9580,7 @@ dbReady.finally(async () => {
     "ALTER TABLE ads ADD COLUMN nasiya_json TEXT NULL", "ALTER TABLE ads ADD COLUMN price_is_cash TINYINT NOT NULL DEFAULT 1", "ALTER TABLE ads ADD COLUMN nas_down INT NULL",
     "ALTER TABLE ad_edits ADD COLUMN nasiya_json TEXT NULL", // 💳 nasiya
     "ALTER TABLE ads ADD COLUMN phone2 VARCHAR(20) NULL", "ALTER TABLE ad_edits ADD COLUMN phone2 VARCHAR(20) NULL", // ☎️ 2-raqam
+    "ALTER TABLE ads ADD COLUMN district VARCHAR(60) NULL", "ALTER TABLE ad_edits ADD COLUMN district VARCHAR(60) NULL", "ALTER TABLE ads ADD INDEX idx_ads_district (region, district)", // 🏘 tuman
     "ALTER TABLE ad_edits ADD COLUMN deal_type VARCHAR(8) NOT NULL DEFAULT 'sale'", "ALTER TABLE ad_edits ADD COLUMN rent_json TEXT NULL",
     `CREATE TABLE IF NOT EXISTS rent_requests (id INT AUTO_INCREMENT PRIMARY KEY, ad_id BIGINT, user_id BIGINT, owner_id BIGINT, start_date DATE NULL, days INT,
       note VARCHAR(300) NULL, status VARCHAR(12) DEFAULT 'pending', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX (ad_id), INDEX (user_id))`]) await db.execute(q).catch(() => {});
@@ -9533,9 +9596,9 @@ dbReady.finally(async () => {
       // Bot ham, Mini App ham aynan shu funksiyalarni chaqiradi:
       checkCanPostAd, submitNewAdToAdmin, sanitizeText, normalizePhone, parseAdPrice, currency: CUR, catsOn: () => catsOn(),
       referral, quickSell, services, RENT, rentSvc, NAS, nasOn: () => nasOn(),
-      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row"), rentHidePhone: isAutoOn("rent_hide_phone") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"), rentHidePhone: () => isAutoOn("rent_hide_phone"),
+      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row"), rentHidePhone: isAutoOn("rent_hide_phone"), district: isAutoOn("district") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"), rentHidePhone: () => isAutoOn("rent_hide_phone"),
       requestSoldToAdmin, changeAdPrice, submitAdEditToAdmin, submitVipRequest, useFreeUp,
-      estimateCarPrice, market, submitDealerApplication, getSalonAdStatus, submitSalonAd, getReferralInfo, SALON_LIMITS, SALON_MEDIA_TIP,
+      estimateCarPrice, market, submitDealerApplication, getSalonAdStatus, submitSalonAd, getReferralInfo, SALON_LIMITS, SALON_MEDIA_TIP, DIST,
       logUserAction, getAdVotes,
       getPrice, getVipDays, PROMOS, PROMO_KINDS, promoDays, paidAdsOn, paidSalonOn, getSalonCredits, SALON_PLANS, salonAppDays, salonPlacement, SALON_PLAN_DESC,
       // 🖥 Admin paneli (ilovada)

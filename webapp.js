@@ -307,7 +307,7 @@ function startWebApp(deps) {
     return {
       id: ad.id, title: ad.carDetails, price: digits(ad.price), year: String(ad.year || ""),
       priceUzs: ad.price_uzs ? Number(ad.price_uzs) : null, // 💱 so'mda kiritilgan bo'lsa
-      probeg: ad.probeg, region: ad.region, trans: ad.transmission, fuel: ad.fuel,
+      probeg: ad.probeg, region: ad.region, district: ad.district || null, trans: ad.transmission, fuel: ad.fuel,
       photo: photos.length ? photoUrl(ad.id, 0, 480) : null, photosCount: photos.length,
       badge: badges ? badges.get(ad.id) || null : null,
       isFav: favs ? favs.has(Number(ad.id)) : false,
@@ -370,6 +370,7 @@ function startWebApp(deps) {
     const opts = catalog.AD_OPTIONS;
     const logParts = []; // admin log uchun qisqa tavsif
     const region = q.get("region"); if (region && opts.regions.includes(region)) { where.push("region = ?"); params.push(region); logParts.push(region); }
+    const district = q.get("district"); if (region && district && deps.DIST && deps.DIST.valid(region, district)) { where.push("district = ?"); params.push(district); logParts.push(district); } // 🏘
     // 🚚 / 🚜 Toifa filtri
     const cat = q.get("cat"); if (cat && catalog.CATEGORIES && catalog.CATEGORIES[cat]) { where.push("category = ?"); params.push(cat); logParts.push(catalog.CATEGORIES[cat].short); }
     const trans = q.get("trans"); if (trans && opts.transmissions.includes(trans)) { where.push("transmission = ?"); params.push(trans); logParts.push(trans); }
@@ -406,7 +407,7 @@ function startWebApp(deps) {
     const page = Math.max(1, int(q.get("page"), 1));
     const whereSql = where.join(" AND ");
 
-    const COLS = "id, carDetails, brand_id, model_id, price, year, probeg, region, transmission, fuel, photoId, nasiya, status, sold_price, created_at, channelMsgId, vip_until, premium_until, urgent_until, top_until, posted_at, old_price, price_dropped_at, price_uzs, category, capacity, hours, deal_type, rent_json, rent_status, rent_from, inspected, nasiya_json, price_is_cash, nas_down";
+    const COLS = "id, carDetails, brand_id, model_id, price, year, probeg, region, transmission, fuel, photoId, nasiya, status, sold_price, created_at, channelMsgId, vip_until, premium_until, urgent_until, top_until, posted_at, old_price, price_dropped_at, price_uzs, category, capacity, hours, deal_type, rent_json, rent_status, rent_from, inspected, nasiya_json, price_is_cash, nas_down, district";
     let cnt, rows, badges;
     if (dealOnly) {
       // «🔥 Arzon»: bozor narxidan kamida 5% arzon (ishonchli hisob) — eng katta chegirmadan boshlab
@@ -962,6 +963,8 @@ function startWebApp(deps) {
 
     if (!opts.regions.includes(body.region)) return err("Viloyatni tanlang.");
     ad.region = body.region;
+    // 🏘 Tuman (ixtiyoriy) — faqat shu viloyat ro'yxatidan
+    ad.district = deps.DIST && body.district && deps.DIST.valid(ad.region, String(body.district)) ? String(body.district) : null;
 
     ad.history = sanitizeText(body.history, 400) || "Ko'rsatilmagan";
     ad.barter = ad.deal_type === "rent" ? "Yo'q" : sanitizeText(body.barter, 150) || "Yo'q";
@@ -1091,7 +1094,7 @@ function startWebApp(deps) {
         trans: ad.transmission, fuel: ad.fuel, price: ad.price_uzs ? String(ad.price_uzs) : digits(ad.price), currency: ad.price_uzs ? "UZS" : "USD", category: ad.category || "car",
         deal: ad.deal_type === "rent" ? "rent" : ad.nasiya_json ? "nasiya" : "sale", rent: ad.deal_type === "rent" && RENT ? RENT.parse(ad) : null,
         nas: ad.nasiya_json && NAS ? NAS.parse(ad) : null, capacity: ad.capacity || "", hours: ad.hours != null ? String(ad.hours) : "", phone: String(ad.phone || "").replace(/^998/, ""), phone2: String(ad.phone2 || "").replace(/^998/, ""),
-        region: ad.region, history: ad.history && ad.history !== "Ko'rsatilmagan" ? ad.history : "",
+        region: ad.region, district: ad.district || "", history: ad.history && ad.history !== "Ko'rsatilmagan" ? ad.history : "",
         barter: ad.barter && ad.barter !== "Yo'q" ? ad.barter : "",
         nasiya: !!(ad.nasiya && ad.nasiya !== "Yo'q"), nasiyaTerms: ad.nasiya && !["Yo'q", "Bor (shartlari kelishiladi)"].includes(ad.nasiya) ? ad.nasiya : "",
         offer: ad.dealer_offer || "", urgent: false,
@@ -2065,7 +2068,7 @@ function startWebApp(deps) {
       if (req.method === "GET" && p === "/health") { res.writeHead(200, { "Content-Type": "text/plain" }); return res.end("ok"); }
       if (req.method === "GET" && p === "/api/catalog") {
         const year = new Date().getFullYear();
-        return sendJson(res, 200, { ok: true, brands: catalog.get().brands, options: catalog.AD_OPTIONS, years: { min: 1985, max: year + 1 }, logos: brandLogos(),
+        return sendJson(res, 200, { ok: true, brands: catalog.get().brands, options: catalog.AD_OPTIONS, districts: deps.DIST && deps.flags && deps.flags().district ? deps.DIST.all() : null, years: { min: 1985, max: year + 1 }, logos: brandLogos(),
           fx: deps.currency ? { rate: deps.currency.rate(), on: deps.currency.enabled() } : { rate: 0, on: false },
           catsOn: deps.catsOn ? deps.catsOn() : false,
           flags: deps.flags ? deps.flags() : {}, // ⚡ tez sotish, 💳 kredit, 📅 kalendar, 🛠 xizmatlar, 🏢 kabinet

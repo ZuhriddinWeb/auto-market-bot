@@ -408,6 +408,26 @@
     el.addEventListener("change", function () { state[key] = el.value; if (onChange) onChange(el.value); });
     return el;
   }
+  // 🏘 Tumanlar: viloyatga bog'liq ro'yxat (admin «Tuman tanlash» ni yoqqan bo'lsa)
+  function distList(region) { return (catalog && catalog.districts && region && catalog.districts[region]) || []; }
+  function distLabel(d) { return !d ? "" : /\bsh\.$|\btumani$/.test(d) ? d : d + " tumani"; }
+  function placeText(region, d) { return [region, distLabel(d)].filter(Boolean).join(", "); }
+  // Viloyat tanlanganda tuman maydoni to'ldiriladi; viloyat yo'q yoki ro'yxat bo'sh bo'lsa — yashiriladi
+  function districtField(state, placeholder, onChange) {
+    var sel = h("select", { class: "input", id: "in-district", "aria-labelledby": "lbl-district" });
+    var wrap = h("div", { class: "field dist-field" }, [h("span", { class: "label", id: "lbl-district", text: "Tuman / shahar" }), sel]);
+    function fill() {
+      var l = distList(state.region);
+      sel.innerHTML = ""; sel.appendChild(h("option", { value: "", text: placeholder }));
+      l.forEach(function (d) { sel.appendChild(h("option", { value: d, text: distLabel(d) })); });
+      if (state.district && l.indexOf(state.district) < 0) state.district = "";
+      sel.value = state.district || "";
+      wrap.hidden = !l.length;
+    }
+    sel.addEventListener("change", function () { state.district = sel.value; if (onChange) onChange(sel.value); });
+    fill();
+    return { el: wrap, refresh: fill };
+  }
   function switchRow(state, key, title, sub, onChange) {
     var cb = h("input", { type: "checkbox", role: "switch", "aria-label": title });
     cb.checked = !!state[key];
@@ -557,12 +577,12 @@
   // 1. BOZOR (qidiruv)
   // =====================================================================
   var market = {
-    f: { q: "", brandId: null, modelId: null, minPrice: "", maxPrice: "", yearFrom: "", yearTo: "", region: "", trans: "", fuel: "", nasiya: false, urgent: false, sort: "new", deal: false, drop: false, today: false, transg: "", since: "", cat: "", dealType: "sale", period: "", driver: "", rfree: false },
+    f: { q: "", brandId: null, modelId: null, minPrice: "", maxPrice: "", yearFrom: "", yearTo: "", region: "", district: "", trans: "", fuel: "", nasiya: false, urgent: false, sort: "new", deal: false, drop: false, today: false, transg: "", since: "", cat: "", dealType: "sale", period: "", driver: "", rfree: false },
     items: [], page: 0, pages: 1, total: 0, loading: false, loaded: false, scrollY: 0,
   };
   function marketParams(page) {
     var f = market.f, p = new URLSearchParams();
-    ["q", "brandId", "modelId", "minPrice", "maxPrice", "yearFrom", "yearTo", "region", "trans", "fuel", "sort", "transg", "since", "cat", "downMax"].forEach(function (k) { if (f[k]) p.set(k, f[k]); });
+    ["q", "brandId", "modelId", "minPrice", "maxPrice", "yearFrom", "yearTo", "region", "district", "trans", "fuel", "sort", "transg", "since", "cat", "downMax"].forEach(function (k) { if (f[k]) p.set(k, f[k]); });
     if (f.nasiya) p.set("nasiya", "1");
     if (f.urgent) p.set("urgent", "1");
     if (f.deal) p.set("deal", "1");
@@ -591,7 +611,7 @@
     if (f.yearFrom) out.push(f.yearFrom + "+");
     if (f.transg) out.push(f.transg === "A" ? "Avtomat" : "Mexanika");
     else if (f.trans) out.push(f.trans);
-    if (f.region) out.push(f.region);
+    if (f.region) out.push(f.region && f.district ? placeText(f.region, f.district) : f.region);
     return out;
   }
   function activeFilterCount() {
@@ -921,6 +941,7 @@
     function openFilters() {
       var f = Object.assign({}, market.f);
       var opts = catalog.options;
+      var fDist = null; // 🏘
       var years = yearOptions();
       openSheet("Filtrlar", [
         h("div", { class: "group" }, [
@@ -931,7 +952,8 @@
           h("div", { class: "field" }, [h("span", { class: "label", text: "Yili" }), h("div", { class: "row2" }, [
             selectBox(f, "yearFrom", years, "dan"), selectBox(f, "yearTo", years, "gacha"),
           ])]),
-          h("div", { class: "field" }, [h("span", { class: "label", id: "lbl-region", text: "Viloyat" }), selectBox(f, "region", opts.regions, "Hammasi")]),
+          h("div", { class: "field" }, [h("span", { class: "label", id: "lbl-region", text: "Viloyat" }), selectBox(f, "region", opts.regions, "Hammasi", function () { f.district = ""; if (fDist) fDist.refresh(); })]),
+          (fDist = districtField(f, "Barcha tumanlar")).el,
           h("div", { class: "field" }, [h("span", { class: "label", id: "lbl-ftrans", text: "Korobka" }), chipGroup("lbl-ftrans", function () { return opts.transmissions.map(function (n) { return { name: n }; }); }, function (it) { return f.trans === it.name; }, function (it) { f.trans = f.trans === it.name ? "" : it.name; })]),
           h("div", { class: "field" }, [h("span", { class: "label", id: "lbl-ffuel", text: "Yoqilg'i" }), chipGroup("lbl-ffuel", function () { return opts.fuels.map(function (n) { return { name: n }; }); }, function (it) { return f.fuel === it.name; }, function (it) { f.fuel = f.fuel === it.name ? "" : it.name; })]),
           h("div", { class: "field" }, [switchRow(f, "nasiya", "Faqat nasiyaga beriladiganlar")]),
@@ -943,7 +965,7 @@
             market.f = f; closeSheet(); refreshAll();
           } }),
           h("button", { type: "button", class: "btn ghost", text: "Tozalash", onclick: function () {
-            market.f = Object.assign(market.f, { minPrice: "", maxPrice: "", yearFrom: "", yearTo: "", region: "", trans: "", fuel: "", nasiya: false, urgent: false, deal: false, drop: false, today: false, transg: "", since: "" });
+            market.f = Object.assign(market.f, { minPrice: "", maxPrice: "", yearFrom: "", yearTo: "", region: "", district: "", trans: "", fuel: "", nasiya: false, urgent: false, deal: false, drop: false, today: false, transg: "", since: "" });
             closeSheet(); refreshAll();
           } }),
         ]),
@@ -1252,7 +1274,7 @@
         if (!row[1]) return;
         specs.appendChild(h("dt", { text: row[0] })); specs.appendChild(h("dd", { text: row[1] }));
       });
-      if (ad.region) { specs.appendChild(h("dt", { text: "Viloyat" })); specs.appendChild(h("dd", { text: ad.region })); }
+      if (ad.region) { specs.appendChild(h("dt", { text: ad.district && catalog.districts ? "Joyi" : "Viloyat" })); specs.appendChild(h("dd", { text: catalog.districts ? placeText(ad.region, ad.district) : ad.region })); }
       if (ad.status === "active" && ad.phoneHidden) { specs.appendChild(h("dt", { text: "Telefon" })); specs.appendChild(h("dd", { class: "muted", text: "📵 Mashina band — raqam bo'shaganda ko'rinadi" })); }
       if (ad.status === "active" && ad.phone) {
         specs.appendChild(h("dt", { text: "Telefon" }));
@@ -1473,7 +1495,7 @@
     var S = {
       brandId: null, modelId: null, modelText: "", customModel: false, fullName: "",
       year: "", probeg: "", salon: false, probegSpecial: "", paint: "", color: "", colorCustom: "", trans: "", fuel: "",
-      price: "", currency: "USD", category: "car", capacity: "", hours: "", phone: "", region: "", history: "", barter: "", nasiya: false, nasiyaTerms: "", offer: "", urgent: false,
+      price: "", currency: "USD", category: "car", capacity: "", hours: "", phone: "", region: "", district: "", history: "", barter: "", nasiya: false, nasiyaTerms: "", offer: "", urgent: false,
       deal: "sale", rent: null, // 🔑 ijara
       phone2: "", // ☎️ 2-raqam
       nas: null, // 💳 nasiya
@@ -1486,7 +1508,7 @@
     var submitting = false;
 
     if (isEdit) {
-      ["brandId", "modelId", "modelText", "customModel", "fullName", "year", "probeg", "salon", "probegSpecial", "paint", "color", "colorCustom", "trans", "fuel", "price", "currency", "category", "capacity", "hours", "phone", "phone2", "region", "history", "barter", "nasiya", "nasiyaTerms", "offer"].forEach(function (k) { if (editAd[k] !== undefined && editAd[k] !== null) S[k] = editAd[k]; });
+      ["brandId", "modelId", "modelText", "customModel", "fullName", "year", "probeg", "salon", "probegSpecial", "paint", "color", "colorCustom", "trans", "fuel", "price", "currency", "category", "capacity", "hours", "phone", "phone2", "region", "district", "history", "barter", "nasiya", "nasiyaTerms", "offer"].forEach(function (k) { if (editAd[k] !== undefined && editAd[k] !== null) S[k] = editAd[k]; });
       if (editAd.deal === "nasiya" && editAd.nas) { S.deal = "nasiya"; var en = editAd.nas; S.nas = Object.assign(nasDefaults(), { cur: en.cur, cash: en.cash ? fmtNum(en.cash) : "", total: en.total ? fmtNum(en.total) : "", down: en.down ? fmtNum(en.down) : "", months: en.months || 0, monthly: en.auto === false && en.monthly ? fmtNum(en.monthly) : "", req: Object.assign(nasDefaults().req, en.req || {}), contract: en.contract || "", docs: en.docs || "", late: en.late || "", note: en.note || "" }); }
       if (editAd.deal === "rent" && editAd.rent) { S.deal = "rent"; S.rent = Object.assign(rentDefaults(), editAd.rent); S.rent.req = Object.assign(rentDefaults().req, editAd.rent.req || {}); }
       photos = editAd.photos.map(function (p) { return { key: ++keySeq, ref: p.ref, url: p.url, status: "done", progress: 1 }; });
@@ -1825,7 +1847,12 @@
         if (!S.phone2) f2.hidden = true; else add.hidden = true;
         return h("div", null, [add, f2]);
       })(),
-      field(refs, "region", "Viloyat", selectBox(S, "region", opts.regions, "Tanlang", function () { setError(refs, "region", ""); touched(); })),
+      field(refs, "region", "Viloyat", selectBox(S, "region", opts.regions, "Tanlang", function () { setError(refs, "region", ""); S.district = ""; if (refs.distF) refs.distF.refresh(); touched(); })),
+      (function () { // 🏘 Tuman (ixtiyoriy)
+        refs.distF = districtField(S, "Tanlang (ixtiyoriy)", function () { touched(); });
+        refs.distF.el.appendChild(h("p", { class: "help", text: "Xaridorlar tuman bo'yicha qidiradi. Postda #tuman xeshtegi chiqadi — tanishlar guruhiga ulashish oson." }));
+        return refs.distF.el;
+      })(),
     ]));
 
     // --- Rasm va video ---
@@ -2152,7 +2179,7 @@
         fullName: S.fullName, year: S.year, salon: S.salon, probegSpecial: S.salon ? "" : S.probegSpecial, probeg: S.probeg,
         category: catsOn() ? S.category || "car" : "car", hours: S.category === "special" ? S.hours : "", capacity: S.category === "truck" ? S.capacity : "",
         paint: S.paint, color: S.color === "__other" ? S.colorCustom : S.color, trans: S.trans, fuel: S.fuel,
-        price: S.currency === "UZS" ? String(formUzs()) : S.price, currency: S.currency === "UZS" ? "UZS" : "USD", phone: S.phone, phone2: S.phone2, region: S.region, history: S.history, barter: S.barter,
+        price: S.currency === "UZS" ? String(formUzs()) : S.price, currency: S.currency === "UZS" ? "UZS" : "USD", phone: S.phone, phone2: S.phone2, region: S.region, district: S.district || "", history: S.history, barter: S.barter,
         nasiya: isRentForm() ? false : S.nasiya, nasiyaTerms: S.nasiyaTerms, offer: S.offer, urgent: S.urgent,
         deal: isRentForm() ? "rent" : isNasForm() ? "nasiya" : "sale", rent: isRentForm() ? rentPayload() : null,
         nas: isNasForm() ? { cur: S.nas.cur, cash: String(nasNum(S.nas.cash) || ""), total: String(nasNum(S.nas.total) || ""), down: String(nasNum(S.nas.down) || ""), months: S.nas.months, monthly: String(nasNum(S.nas.monthly) || ""), req: S.nas.req, contract: S.nas.contract, docs: S.nas.docs, late: S.nas.late, note: S.nas.note } : null,
