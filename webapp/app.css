@@ -1503,3 +1503,5 @@ a.ap-mini { text-decoration: none; display: inline-flex; align-items: center; }
 .sv-adm-ban .label { display: block; font-size: 13px; color: var(--ink-2); margin-bottom: 6px; }
 .ap-flist .ap-frow { flex-wrap: nowrap; }
 .ap-flist .ap-ftxt { flex: 1; min-width: 0; }
+/* Switch: bosish har doim checkbox'ga tushsin (label ichida bo'lmagan switch'lar ham ishlashi uchun) */
+.switch .track { pointer-events: none; }

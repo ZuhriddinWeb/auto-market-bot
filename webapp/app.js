@@ -3045,8 +3045,8 @@
   function screenAdminSvcSettings() {
     if (!me || !me.isAdmin) { replaceTo("/"); return; }
     var box = h("div"); app.appendChild(box);
-    var ORDER = ["services_dir", "svc_cabinet", "svc_booking", "svc_cartype", "svc_home_row", "svc_home_feed", "svc_home_banner"];
-    var SECT = { services_dir: "Asosiy", svc_cabinet: "Xizmat egalari uchun", svc_booking: "Xizmat egalari uchun", svc_cartype: "Xizmat egalari uchun", svc_home_row: "Bosh oynada ko'rinishi", svc_home_feed: "Bosh oynada ko'rinishi", svc_home_banner: "Bosh oynada ko'rinishi" };
+    var ORDER = ["services_dir", "svc_cabinet", "svc_booking", "svc_cartype", "svc_home_row", "svc_home_banner", "svc_home_feed"];
+    var SECT = { services_dir: "Asosiy", svc_cabinet: "Xizmat egalari uchun", svc_booking: "Xizmat egalari uchun", svc_cartype: "Xizmat egalari uchun", svc_home_row: "Bosh oynada ko'rinishi (A · B · C)", svc_home_feed: "Bosh oynada ko'rinishi (A · B · C)", svc_home_banner: "Bosh oynada ko'rinishi (A · B · C)" };
     function load() {
       box.innerHTML = ""; box.appendChild(skeletonCards(2));
       Promise.all([api("/api/admin/features"), api("/api/admin/svc-pricing")]).then(function (res) {
@@ -3063,7 +3063,7 @@
         box.appendChild(h("div", { class: "svc-a", style: "margin:14px 0 4px" }, [
           h("button", { type: "button", class: "ap-mini", text: "✅ Hammasini yoqish", onclick: function () { bulk(true); } }),
           h("button", { type: "button", class: "ap-mini", text: "⛔️ Hammasini o'chirish", onclick: function () { bulk(false); } }),
-          h("button", { type: "button", class: "ap-mini", text: "⭐️ Tavsiya etilgan (A + C + B)", onclick: function () { bulk(true, ["services_dir", "svc_home_row", "svc_home_feed", "svc_home_banner"]); } }),
+          h("button", { type: "button", class: "ap-mini", text: "⭐️ Faqat bosh oyna: A + B + C", onclick: function () { bulk(true, ["services_dir", "svc_home_row", "svc_home_feed", "svc_home_banner"]); } }),
         ]));
         function bulk(on, keys) {
           var list = items.filter(function (x) { return !keys || keys.indexOf(x.key) >= 0; });
