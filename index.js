@@ -1587,7 +1587,7 @@ const mainMenu = new Keyboard()
   .text("📂 Mening e'lonlarim").text("🎁 Bepul VIP (UP)").row()
   .text("🧮 Mashina narxini aniqlash").row()
   .text("💳 Bo'lib to'lashni hisoblash").row()
-  .text("🔔 Obunalarim").row()
+  .text("🔔 Obunalarim").text("🛠 Avto xizmatlar").row()
   .text("🏢 Avtosalon bo'lish").text("📢 Salon reklamasi").row()
   // .text("🏆 150.000 so'm Yutib oling!").resized()
   .placeholder("Tugmalarni ochish uchun shu yerni bosing 🎛🎛👉");
@@ -3195,6 +3195,8 @@ const services = require("./services").createServices({ db, bot, ADMIN_ID, Inlin
   getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v), payCard: () => payCard(), payCardName: () => payCardName(), DIST, book: () => svcBook, appLink: (p) => miniAppLink(p) });
 // 📅 Xizmatlar: tanlash → jami summa → bron / so'rov (svcbook.js)
 const svcBook = require("./svcbook").createSvcBook({ db, bot, ADMIN_ID, InlineKeyboard, isAutoOn, services, appLink: (p) => miniAppLink(p) });
+// 🤖 Botda «🛠 Avto xizmatlar» menyusi (ilovasiz ham ishlaydi)
+require("./svcbot").createSvcBot({ bot, InlineKeyboard, services, book: () => svcBook, WEBAPP_URL, DIST, regions: () => catalog.AD_OPTIONS.regions, isSubscribed: (ctx) => isSubscribed(ctx), askForSub: (ctx) => askForSub(ctx) });
 AUTO_POSTS.push({ key: "services_dir", group: "xizmat", btn: "Avto xizmatlar katalogi", title: "🛠 Ilovada avtoservis, diagnostika, evakuator, ehtiyot qismlar... katalogi. Bizneslar ariza yuboradi, admin tasdiqlaydi. 🔍 /tekshirildi ID Servis", when: "Xizmatlar bo'limida" });
 AUTO_POSTS.push({ key: "svc_cabinet", group: "xizmat", btn: "Xizmat egasi kabineti", title: "🏪 Xizmat egalari ilovada o'z kabinetini boshqaradi: narxlar, ish vaqti, ochiq/yopiq, jonli navbat. Ro'yxat narxi (bepul/pullik): ilova → Admin → Xizmatlar narxi", when: "Xizmatlar bo'limida" });
 AUTO_POSTS.push({ key: "svc_booking", group: "xizmat", btn: "Xizmatlarga bron", title: "📅 Mijoz xizmatlarni belgilab jami summani ko'radi va joy band qiladi (evakuator — hozir chaqirish, qismlar — «Bormi?»). Egasi botda qabul/rad qiladi", when: "Xizmat sahifasida" });
@@ -5038,7 +5040,7 @@ bot.callbackQuery("admin_pending", async (ctx) => {
  * ✅ МОШИНА ҚИДИРИШ ЖАРАЁНИ (Tugmali, Narx oraliqli va Takroriy qidiruv)
  */
 async function searchCarConversation(conversation, ctx) {
-  const cancelTexts = ["/start", "/cancel", "📝 E'lon berish", "🔍 Mashina qidirish", "📂 Mening e'lonlarim", "🔔 Obunalarim", "🎁 Bepul VIP (UP)", "🧮 Mashina narxini aniqlash"];
+  const cancelTexts = ["/start", "/cancel", "📝 E'lon berish", "🔍 Mashina qidirish", "📂 Mening e'lonlarim", "🔔 Obunalarim", "🎁 Bepul VIP (UP)", "🧮 Mashina narxini aniqlash", "🛠 Avto xizmatlar"];
   const chatToClean = [];
 
   // Marka/model ro'yxati endi bazada (catalog.js) — bu yerdagi eski ro'yxat olib tashlandi
@@ -5349,7 +5351,7 @@ bot.use(createConversation(searchCarConversation));
  * ✅ ЭЪЛОН ЯРАТИШ ЖАРАЁНИ
  */
 async function createAdConversation(conversation, ctx) {
-  const cancelTexts = ["/start", "/cancel", "📝 E'lon berish", "🔍 Mashina qidirish", "📂 Mening e'lonlarim"];
+  const cancelTexts = ["/start", "/cancel", "📝 E'lon berish", "🔍 Mashina qidirish", "📂 Mening e'lonlarim", "🛠 Avto xizmatlar"];
   const ad = { photos: [], urgent: false }; // urgent (shoshilinch) holati qo'shildi
     // Foydalanuvchi diler (va to'xtatilmagan) ekanligini tekshiramiz
   const isDealerUser = await conversation.external(async () => {
@@ -6350,7 +6352,7 @@ bot.use(createConversation(createAdConversation));
  * ✅ АВТО-БАҲОЛАШ КАЛЬКУЛЯТОРИ ЖАРАЁНИ
  */
 async function evaluateCarConversation(conversation, ctx) {
-  const cancelTexts = ["/start", "/cancel", "📝 E'lon berish", "🔍 Mashina qidirish", "📂 Mening e'lonlarim", "🎁 Bepul VIP (UP)", "🧮 Mashina narxini aniqlash"];
+  const cancelTexts = ["/start", "/cancel", "📝 E'lon berish", "🔍 Mashina qidirish", "📂 Mening e'lonlarim", "🎁 Bepul VIP (UP)", "🧮 Mashina narxini aniqlash", "🛠 Avto xizmatlar"];
   let ad = {};
   let step = "BRAND";
   const chatToClean = [];
@@ -6491,7 +6493,7 @@ bot.use(createConversation(evaluateCarConversation));
  * ✅ AVTOKREDIT / BO'LIB TO'LASH KALKULYATORI (2 VALYUTA: $ va so'm)
  */
 async function creditCalcConversation(conversation, ctx) {
-  const cancelTexts = ["/start", "/cancel", "📝 E'lon berish", "🔍 Mashina qidirish", "📂 Mening e'lonlarim", "🎁 Bepul VIP (UP)", "🧮 Mashina narxini aniqlash", "💳 Bo'lib to'lashni hisoblash", "🔔 Obunalarim"];
+  const cancelTexts = ["/start", "/cancel", "📝 E'lon berish", "🔍 Mashina qidirish", "📂 Mening e'lonlarim", "🎁 Bepul VIP (UP)", "🧮 Mashina narxini aniqlash", "💳 Bo'lib to'lashni hisoblash", "🔔 Obunalarim", "🛠 Avto xizmatlar"];
 
   // ============ 0. VALYUTANI TANLASH ============
   const curKb = new InlineKeyboard()
@@ -6635,7 +6637,7 @@ bot.use(createConversation(creditCalcConversation));
  * ✅ DILER (AVTOSALON) BO'LISH SO'ROVI
  */
 async function becomeDealerConversation(conversation, ctx) {
-  const cancelTexts = ["/start", "/cancel", "📝 E'lon berish", "🔍 Mashina qidirish", "📂 Mening e'lonlarim", "🔔 Obunalarim"];
+  const cancelTexts = ["/start", "/cancel", "📝 E'lon berish", "🔍 Mashina qidirish", "📂 Mening e'lonlarim", "🔔 Obunalarim", "🛠 Avto xizmatlar"];
 
   // Avval allaqachon diler emasligini tekshiramiz
   const alreadyDealer = await conversation.external(async () => {
@@ -6694,7 +6696,7 @@ bot.use(createConversation(becomeDealerConversation));
  * ✅ SALON REKLAMASI BERISH (faqat dilerlar uchun)
  */
 async function salonAdConversation(conversation, ctx) {
-  const cancelTexts = ["/start", "/cancel", "📝 E'lon berish", "🔍 Mashina qidirish", "📂 Mening e'lonlarim", "🔔 Obunalarim"];
+  const cancelTexts = ["/start", "/cancel", "📝 E'lon berish", "🔍 Mashina qidirish", "📂 Mening e'lonlarim", "🔔 Obunalarim", "🛠 Avto xizmatlar"];
 
   // Diler ekanligi va kunlik limit (2 ta) — umumiy funksiya (Mini App ham shuni chaqiradi)
   const checkData = await conversation.external(() => getSalonAdStatus(ctx.from.id));
@@ -8006,7 +8008,7 @@ bot.callbackQuery(/^full_edit_req:(\d+)/, async (ctx) => {
  * ✅ НАРХНИ ПАСАЙТИРИШ ЖАРАЁНИ (ЯНГИЛАНГАН ВА ТЎҒИРЛАНГАН)
  */
 async function editPriceConversation(conversation, ctx) {
-  const cancelTexts = ["/start", "/cancel", "📝 E'lon berish", "🔍 Mashina qidirish", "📂 Mening e'lonlarim"];
+  const cancelTexts = ["/start", "/cancel", "📝 E'lon berish", "🔍 Mashina qidirish", "📂 Mening e'lonlarim", "🛠 Avto xizmatlar"];
   const cbData = ctx.callbackQuery?.data;
   if (!cbData) return;
   const adId = cbData.split(":")[1]; 
