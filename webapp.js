@@ -231,6 +231,8 @@ function startWebApp(deps) {
   const photoSig = (adId) => crypto.createHmac("sha256", PHOTO_KEY).update(String(adId)).digest("hex").slice(0, 16);
   const photoUrl = (adId, idx, w) => `/api/photo/${adId}/${idx}?w=${w}&s=${photoSig(adId)}`;
   const photoList = (ad) => String(ad.photoId || "").split(",").filter(Boolean);
+  // 🏪 Xizmat rasmi: imzolangan havola (file_id oshkor qilinmaydi)
+  const svcPhoto = (it) => { if (it) { it.photo = it.ph ? `/api/svc-photo/${it.id}?w=480&h=${it.ph}&s=${photoSig("s" + it.id)}` : null; delete it.ph; } return it; };
   const channelLink = (ad) => (ad.channelMsgId ? `${CHANNEL_URL}/${ad.channelMsgId}` : null);
   const digits = (s) => String(s ?? "").replace(/\D/g, "");
   const spaced = (n) => String(digits(n) || "0").replace(/\B(?=(\d{3})+(?!\d))/g, " ");
@@ -670,9 +672,9 @@ function startWebApp(deps) {
       for (const [n, size] of st) { if (total <= PHOTO_DISK_MAX * 0.8) break; await fs.promises.unlink(path.join(PHOTO_DIR, n)).catch(() => {}); total -= size; }
     }).catch(() => {});
   }
-  async function loadPhoto(adId, idx, w, fmt = "jpeg") {
-    const [rows] = await db.execute("SELECT photoId FROM ads WHERE id = ?", [adId]);
-    const fileId = rows[0] ? photoList(rows[0])[idx] : null;
+  async function loadPhoto(adId, idx, w, fmt = "jpeg", fid) {
+    let fileId = fid;
+    if (fileId === undefined) { const [rows] = await db.execute("SELECT photoId FROM ads WHERE id = ?", [adId]); fileId = rows[0] ? photoList(rows[0])[idx] : null; }
     if (!fileId || !axios) return null;
     // fayl nomida rasm id'sining xeshi — e'lon rasmi almashtirilsa eski rasm berilmaydi
     const diskFile = photoDiskOk ? path.join(PHOTO_DIR, `${adId}_${idx}_${w}_${crypto.createHash("sha1").update(fileId).digest("hex").slice(0, 10)}.${fmt === "webp" ? "webp" : "jpg"}`) : null;
@@ -694,15 +696,17 @@ function startWebApp(deps) {
       return buf;
     } finally { photoFree(); }
   }
-  async function handlePhoto(req, res, adId, idx, url) {
-    if (url.searchParams.get("s") !== photoSig(adId)) { res.writeHead(403); return res.end(); }
+  async function handlePhoto(req, res, adId, idx, url, svcId) {
+    if (url.searchParams.get("s") !== photoSig(svcId ? "s" + svcId : adId)) { res.writeHead(403); return res.end(); }
+    let fid;
+    if (svcId) { fid = deps.services ? await deps.services.photoFile(svcId) : null; if (!fid) { res.writeHead(404); return res.end(); } adId = "s" + svcId; }
     const w = [240, 480, 1080].includes(int(url.searchParams.get("w"))) ? int(url.searchParams.get("w")) : 480;
     const fmt = /image\/webp/.test(String(req.headers.accept || "")) ? "webp" : "jpeg";
-    const key = `${adId}:${idx}:${w}:${fmt}`;
+    const key = `${adId}:${idx}:${w}:${fmt}${fid ? ":" + fid.slice(-12) : ""}`;
     let buf = photoCache.get(key);
     if (!buf) {
       let pr = photoInflight.get(key);
-      if (!pr) { pr = loadPhoto(adId, idx, w, fmt).finally(() => photoInflight.delete(key)); photoInflight.set(key, pr); }
+      if (!pr) { pr = loadPhoto(adId, idx, w, fmt, fid).finally(() => photoInflight.delete(key)); photoInflight.set(key, pr); }
       try { buf = await pr; }
       catch (e) {
         photoErrLog(adId, e);
@@ -1955,13 +1959,52 @@ function startWebApp(deps) {
     ["GET", /^\/api\/services$/, async (q, s, u) => {
       const S = deps.services; if (!S || !S.on()) return sendJson(s, 200, { ok: true, on: false, items: [], cats: [] });
       const p = new URL(q.url, "http://x").searchParams;
-      const [items, counts] = await Promise.all([p.get("cat") ? S.list({ cat: p.get("cat"), region: p.get("region") || "" }) : [], S.counts()]);
-      sendJson(s, 200, { ok: true, on: true, cats: S.CATS.map((c) => ({ ...c, count: counts[c.id] || 0 })), items });
+      const [items, counts] = await Promise.all([p.get("cat") ? S.list({ cat: p.get("cat"), region: p.get("region") || "", district: p.get("district") || "" }) : [], S.counts()]);
+      sendJson(s, 200, { ok: true, on: true, cats: S.CATS.map((c) => ({ ...c, count: counts[c.id] || 0 })), items: items.map(svcPhoto), reg: S.regInfo() });
+    }],
+    ["GET", /^\/api\/services\/(\d+)$/, async (q, s, u, m) => {
+      const S = deps.services; if (!S || !S.on()) return sendJson(s, 404, { ok: false, error: "Bo'lim o'chirilgan." });
+      const r = await S.detail(int(m[1]), u); if (r.ok) svcPhoto(r.item); sendJson(s, r.ok ? 200 : 404, r);
     }],
     ["POST", /^\/api\/services\/apply$/, async (q, s, u) => { const r = deps.services ? await deps.services.apply(u, await readJson(q)) : { ok: false, error: "Topilmadi" }; if (r.ok) logLine(u, "🛠 Xizmat arizasi yubordi", "svc"); sendJson(s, r.ok ? 200 : 400, r); }],
     ["POST", /^\/api\/services\/(\d+)\/call$/, async (q, s, u, m) => { if (deps.services) await deps.services.call(int(m[1])); sendJson(s, 200, { ok: true }); }],
-    ["GET", /^\/api\/admin\/services$/, async (q, s, u) => { if (!needAdmin(s, u)) return; sendJson(s, 200, { ok: true, items: deps.services ? await deps.services.adminList() : [], cats: deps.services ? deps.services.CATS : [] }); }],
-    ["POST", /^\/api\/admin\/services$/, async (q, s, u) => { if (!needAdmin(s, u)) return; const b = await readJson(q); const r = b.id ? await deps.services.adminSet(int(b.id), b.action) : await deps.services.adminCreate(b); sendJson(s, r.ok ? 200 : 400, r); }],
+    // 📅 Bron / so'rov (svcbook.js)
+    ["GET", /^\/api\/services\/(\d+)\/slots$/, async (q, s, u, m) => {
+      const B = deps.svcBook; if (!B || !B.on()) return sendJson(s, 400, { ok: false, error: "Bron o'chirilgan." });
+      const p = new URL(q.url, "http://x").searchParams;
+      const r = await B.slotsApi(int(m[1]), p.get("day") || "", p.get("items") || "", u); sendJson(s, r.ok ? 200 : 400, r);
+    }],
+    ["POST", /^\/api\/services\/(\d+)\/book$/, async (q, s, u, m) => {
+      const B = deps.svcBook; const r = B ? await B.book(int(m[1]), u, await readJson(q)) : { ok: false, error: "Topilmadi" };
+      if (r.ok) logLine(u, r.kind === "slot" ? "📅 Xizmatga bron qildi" : r.kind === "now" ? "🆘 Evakuator chaqirdi" : "❓ Xizmatga so'rov yubordi", "svc");
+      sendJson(s, r.ok ? 200 : 400, r);
+    }],
+    ["GET", /^\/api\/svc\/bookings$/, async (q, s, u) => { const B = deps.svcBook; sendJson(s, 200, { ok: true, items: B ? await B.mine(u) : [] }); }],
+    ["POST", /^\/api\/svc\/bookings\/(\d+)$/, async (q, s, u, m) => { const B = deps.svcBook; const b = await readJson(q); const r = B ? await B.userAction(int(m[1]), u, b.do) : { ok: false, error: "Topilmadi" }; sendJson(s, r.ok ? 200 : 400, r); }],
+    ["GET", /^\/api\/svc\/cab\/(\d+)\/book$/, async (q, s, u, m) => { const B = deps.svcBook; const p = new URL(q.url, "http://x").searchParams; const r = B ? await B.ownerView(int(m[1]), u, p.get("day") || "") : { ok: false, error: "Topilmadi" }; sendJson(s, r.ok ? 200 : 400, r); }],
+    // 🏪 Xizmat egasi kabineti
+    // 🏠 Bosh oyna: hududga qarab xizmatlar soni va eng arzon narx
+    ["GET", /^\/api\/svc\/home$/, async (q, s, u) => {
+      const S = deps.services; if (!S || !S.on()) return sendJson(s, 200, { ok: true, on: false });
+      const p = new URL(q.url, "http://x").searchParams;
+      sendJson(s, 200, { on: true, ...(await S.homeInfo(u, { region: p.get("region") || "", district: p.get("district") || "", ctx: p.get("ctx") || "" })) });
+    }],
+    ["POST", /^\/api\/svc\/home$/, async (q, s, u) => { const S = deps.services; const r = S ? await S.setHome(u, await readJson(q)) : { ok: false }; sendJson(s, 200, r); }],
+    ["GET", /^\/api\/svc\/mine$/, async (q, s, u) => { const S = deps.services; sendJson(s, 200, { ok: true, on: !!(S && S.cabOn()), items: S && S.on() ? (await S.mine(u)).map(svcPhoto) : [] }); }],
+    ["GET", /^\/api\/svc\/cab\/(\d+)$/, async (q, s, u, m) => { const S = deps.services; const r = S ? await S.cabinet(int(m[1]), u) : { ok: false, error: "Topilmadi" }; if (r.ok) svcPhoto(r.item); sendJson(s, r.ok ? 200 : 400, r); }],
+    ["POST", /^\/api\/svc\/cab\/(\d+)$/, async (q, s, u, m) => { const S = deps.services; const b = await readJson(q);
+      if (b.action === "profile") { // 🖼 rasm: yuklangan fayl tokeni → file_id (faqat o'zi yuklagani)
+        if (b.photoToken) { const up = uploads.get(String(b.photoToken)); if (!up || up.userId !== u.id || up.kind !== "photo") return sendJson(s, 400, { ok: false, error: "Rasm topilmadi — qayta yuklang." }); b.photo = up.fileId; uploads.delete(String(b.photoToken)); }
+        else if (b.removePhoto) b.photo = null; else delete b.photo;
+      }
+      if ((b.action === "book_cfg" || b.action === "bk") && deps.svcBook) { const r = await deps.svcBook.ownerAction(int(m[1]), u, b); return sendJson(s, r.ok ? 200 : 400, r); }
+      const r = S ? await S.cabAction(int(m[1]), u, b) : { ok: false, error: "Topilmadi" }; if (r.ok && b.action === "pay") logLine(u, "💳 Xizmat tarifi uchun to'lov so'radi", "svc"); sendJson(s, r.ok ? 200 : 400, r); }],
+    ["GET", /^\/api\/admin\/services$/, async (q, s, u) => { if (!needAdmin(s, u)) return; sendJson(s, 200, { ok: true, items: deps.services ? (await deps.services.adminList()).map(svcPhoto) : [], cats: deps.services ? deps.services.CATS : [] }); }],
+    ["POST", /^\/api\/admin\/services$/, async (q, s, u) => { if (!needAdmin(s, u)) return; const b = await readJson(q); const r = b.id ? await deps.services.adminSet(int(b.id), b.action, b) : await deps.services.adminCreate(b); sendJson(s, r.ok ? 200 : 400, r); }],
+    // 💳 Xizmatlar ro'yxatdan o'tish narxi (faqat admin)
+    ["GET", /^\/api\/admin\/svc-pricing$/, async (q, s, u) => { if (!needAdmin(s, u)) return; sendJson(s, 200, deps.services ? await deps.services.adminPricing() : { ok: false, error: "Topilmadi" }); }],
+    ["POST", /^\/api\/admin\/svc-pricing$/, async (q, s, u) => { if (!needAdmin(s, u)) return; const r = await deps.services.adminPricingSet(await readJson(q)); sendJson(s, r.ok ? 200 : 400, r); }],
+    ["POST", /^\/api\/admin\/svc-codes$/, async (q, s, u) => { if (!needAdmin(s, u)) return; const r = await deps.services.adminCode(await readJson(q)); sendJson(s, r.ok ? 200 : 400, r); }],
     // ⚡ Tez sotish
     ["POST", /^\/api\/quick\/start$/, async (q, s, u) => {
       if (!deps.quickSell) return sendJson(s, 404, { ok: false, error: "Topilmadi" });
@@ -2076,6 +2119,8 @@ function startWebApp(deps) {
       }
       const pm = req.method === "GET" && p.match(/^\/api\/photo\/(\d+)\/(\d)$/);
       if (pm) return await handlePhoto(req, res, int(pm[1]), int(pm[2]), url);
+      const sp = req.method === "GET" && p.match(/^\/api\/svc-photo\/(\d+)$/);
+      if (sp) return await handlePhoto(req, res, 0, 0, url, int(sp[1]));
       const sm = req.method === "GET" && p.match(/^\/api\/salon-media\/(\d+)\/(img|video)$/);
       if (sm) return await handleSalonMedia(req, res, int(sm[1]), sm[2], url);
       const af = req.method === "GET" && p.match(/^\/api\/admin-file\/([A-Za-z0-9_\-%]{10,300})$/);
