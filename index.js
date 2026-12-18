@@ -3192,7 +3192,7 @@ const quickSell = require("./quicksell").createQuickSell({
 AUTO_POSTS.push({ key: "quick_sell", group: "sotuvchi", btn: "⚡ Tez sotish (salonlarga)", title: "⚡ Sotuvchi e'lonini avtosalonlarga yuboradi, salonlar 48 soat ichida narx taklif qiladi, sotuvchi tanlaydi — raqamlar almashadi", when: "sotuvchi so'raganda" });
 // 🛠 Avto xizmatlar katalogi + 🔍 «Tekshirilgan mashina» (services.js)
 const services = require("./services").createServices({ db, bot, ADMIN_ID, InlineKeyboard, isAutoOn, refreshPost: (ad) => refreshChannelCaption(ad),
-  getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v), payCard: () => payCard(), payCardName: () => payCardName(), DIST, book: () => svcBook });
+  getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v), payCard: () => payCard(), payCardName: () => payCardName(), DIST, book: () => svcBook, appLink: (p) => miniAppLink(p) });
 // 📅 Xizmatlar: tanlash → jami summa → bron / so'rov (svcbook.js)
 const svcBook = require("./svcbook").createSvcBook({ db, bot, ADMIN_ID, InlineKeyboard, isAutoOn, services, appLink: (p) => miniAppLink(p) });
 AUTO_POSTS.push({ key: "services_dir", group: "xizmat", btn: "Avto xizmatlar katalogi", title: "🛠 Ilovada avtoservis, diagnostika, evakuator, ehtiyot qismlar... katalogi. Bizneslar ariza yuboradi, admin tasdiqlaydi. 🔍 /tekshirildi ID Servis", when: "Xizmatlar bo'limida" });

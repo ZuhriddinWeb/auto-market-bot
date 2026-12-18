@@ -235,7 +235,7 @@ function createServices(d) {
     return { ok: true, id: ins.insertId }; }
   async function adminList() {
     const [rows] = await db.execute("SELECT * FROM services WHERE status IN ('pending','active','paused') ORDER BY status = 'pending' DESC, id DESC LIMIT 300").catch(() => [[]]);
-    return rows.map((r) => ({ ...pub(r), billing: billing(r) }));
+    return rows.map((r) => ({ ...pub(r), billing: billing(r), link: linkOf(r) }));
   }
   async function call(id) { await db.execute("UPDATE services SET calls = calls + 1 WHERE id = ?", [id]).catch(() => {}); }
 
@@ -254,6 +254,14 @@ function createServices(d) {
     const bk = B();
     return { ok: true, item: { ...pub(r), items: items.map(itemPub), book: bk ? bk.bookInfo(r) : null, cars: bk && bk.carsOn() ? bk.CARS : null }, own: !!own, preview: !visible(r) };
   }
+  // 🔗 Havola: t.me/<bot>?startapp=aqua-wash_s12 — nomi ko'rinadi, ochish esa raqam (s12) bo'yicha.
+  //   Nom o'zgarsa ham eski havola ishlaydi (svc_12 ko'rinishidagi eski havolalar ham).
+  const CYR = { а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "yo", ж: "j", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "x", ц: "ts", ч: "ch", ш: "sh", щ: "sh", ъ: "", ы: "i", ь: "", э: "e", ю: "yu", я: "ya", ў: "o", қ: "q", ғ: "g", ҳ: "h" };
+  function slugOf(name) {
+    return String(name || "").toLowerCase().replace(/[а-яёўқғҳ]/g, (c) => CYR[c] ?? "").replace(/['ʻʼ`’‘]/g, "")
+      .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "") || "xizmat";
+  }
+  const linkOf = (r) => (d.appLink ? d.appLink(`${slugOf(r.name)}_s${r.id}`) : null);
   const B = () => (d.book ? d.book() : null); // 📅 svcbook.js (bron, mashina turi bo'yicha narx)
   const itemPub = (x) => { const bk = B(); return { id: x.id, name: x.name, sub: x.sub || "", price: Number(x.price) || 0, from: Number(x.price_from) === 1, hidden: Number(x.hidden) === 1,
     prices: bk && bk.carsOn() ? bk.parsePrices(x.prices) : null, dur: Number(x.dur) || 0 }; };
@@ -276,7 +284,7 @@ function createServices(d) {
     const [[pay]] = await db.execute("SELECT id, months, amount, created_at FROM service_pays WHERE service_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1", [id]).catch(() => [[null]]);
     const cat = catOf(r.cat) || { name: r.cat, emoji: "🛠" };
     const bk = B();
-    return { ok: true, item: { ...pub(r), catName: cat.name, catEmoji: cat.emoji, kind: bk ? bk.kindOf(r.cat) : null }, book: bk && bk.on() ? { on: true, cars: bk.carsOn() ? bk.CARS : null } : null, items: items.map(itemPub), billing: billing(r), visible: visible(r), pendingPay: pay ? { months: pay.months, amount: Number(pay.amount) } : null };
+    return { ok: true, item: { ...pub(r), catName: cat.name, catEmoji: cat.emoji, kind: bk ? bk.kindOf(r.cat) : null, link: linkOf(r) }, book: bk && bk.on() ? { on: true, cars: bk.carsOn() ? bk.CARS : null } : null, items: items.map(itemPub), billing: billing(r), visible: visible(r), pendingPay: pay ? { months: pay.months, amount: Number(pay.amount) } : null };
   }
   async function cabAction(id, user, b) {
     if (!cabOn()) return { ok: false, error: "Kabinet vaqtincha o'chirilgan." };
@@ -542,6 +550,6 @@ function createServices(d) {
   // Rasm uchun file_id (webapp imzolangan havola orqali beradi)
   async function photoFile(id) { const [[r]] = await db.execute("SELECT photo, status FROM services WHERE id = ?", [id]).catch(() => [[null]]); return r && r.photo ? r.photo : null; }
   return { ensure, list, counts, apply, adminSet, adminCreate, adminList, call, on, cabOn, CATS: SVC_CATS,
-    regInfo, homeInfo, setHome, detail, mine, cabinet, cabAction, adminPricing, adminPricingSet, adminCode, payDecide, photoFile, tick, feeOf, visible, billing };
+    regInfo, homeInfo, setHome, detail, mine, cabinet, cabAction, adminPricing, adminPricingSet, adminCode, payDecide, photoFile, tick, feeOf, visible, billing, slugOf };
 }
 module.exports = { createServices, SVC_CATS, DEF_PRICE };

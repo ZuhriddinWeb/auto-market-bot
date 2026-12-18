@@ -3499,6 +3499,17 @@
       if (!it.photo) tips.push(["🖼 Rasm qo'shing — rasmli xizmatlar ro'yxatda ko'zga tashlanadi.", "profile"]);
       if (!it.hours) tips.push(["🕘 Ish vaqtini yozing.", "profile"]);
       tips.forEach(function (t) { box.appendChild(h("button", { type: "button", class: "sc-tip", text: t[0], onclick: function () { tab = t[1]; draw(); } })); });
+      // 🔗 Shaxsiy havola: reklama postlariga qo'yiladi — bosgan odamga shu xizmat sahifasi ochiladi
+      if (it.link) {
+        var shareText = it.name + (it.district || it.region ? " — " + placeText(it.region, it.district) : "") + ". Narxlar va onlayn bron 👇";
+        box.appendChild(h("p", { class: "group-title", text: "🔗 Xizmatingiz havolasi" }));
+        box.appendChild(h("div", { class: "group" }, [h("div", { class: "field" }, [
+          h("p", { class: "help", style: "margin:0 0 8px", text: "Telegram kanalingiz, Instagram, guruhlardagi reklama postlaringizga qo'ying. Bosgan odamga to'g'ridan-to'g'ri sizning sahifangiz ochiladi: narxlar, joy band qilish, qo'ng'iroq." }),
+          h("div", { class: "copy-box" }, [h("code", { text: it.link }), h("button", { type: "button", text: "Nusxa", onclick: function () { copyText(it.link, "Havola nusxalandi"); } })]),
+          h("div", { class: "svc-a" }, [h("button", { type: "button", class: "btn", onclick: function () { openLink("https://t.me/share/url?url=" + encodeURIComponent(it.link) + "&text=" + encodeURIComponent(shareText)); } }, [icon("share"), "Ulashish"])]),
+          it.status !== "active" || !data.visible ? h("p", { class: "help", text: "⚠️ Havola xizmatingiz tasdiqlangach va faol bo'lganda mijozlarga ochiladi." }) : null,
+        ])]));
+      }
       box.appendChild(h("div", { class: "actions" }, [h("button", { type: "button", class: "btn ghost", text: "👁 Mijozlar qanday ko'radi", onclick: function () { go("/svc-item/" + id); } })]));
     }
     function drawPrices(box) {
@@ -3765,7 +3776,8 @@
             h("div", { class: "svc-a" }, it.status === "pending" ? [a("approve", "✅ Tasdiqlash"), a("approve_free", "🆓 Bepul tasdiqlash"), a("partner", "⭐️ Hamkor"), a("reject", "❌ Rad")]
               : [h("button", { type: "button", class: "ap-mini", text: "💳 Tarif", onclick: function () { openFee = openFee === it.id ? null : it.id; load(); } }),
                  a("partner", it.partner ? "☆ Hamkorlikdan olish" : "⭐️ Hamkor"), it.status === "paused" ? a("resume", "▶️ Qayta yoqish") : a("pause", "⏸ To'xtatish"),
-                 h("button", { type: "button", class: "ap-mini", text: "👁", "aria-label": "Ko'rish", onclick: function () { go("/svc-item/" + it.id); } }), a("delete", "🗑")]),
+                 h("button", { type: "button", class: "ap-mini", text: "👁", "aria-label": "Ko'rish", onclick: function () { go("/svc-item/" + it.id); } }),
+                 it.link ? h("button", { type: "button", class: "ap-mini", text: "🔗 Havola", onclick: function () { copyText(it.link, "Havola nusxalandi: " + it.link); } }) : null, a("delete", "🗑")]),
             openFee === it.id ? feeEditor(it) : null,
           ]);
         }
@@ -5644,7 +5656,7 @@
     m = /^of_(\d+)$/.exec(p);
     if (m) { pendingOfferAd = Number(m[1]); return "/ad/" + m[1]; }
     // Kanaldagi ijara postidagi «🔑 Ijaraga so'rov» — e'lon ochiladi va so'rov oynasi chiqadi
-    m = /^svc_(\d+)$/.exec(p); if (m) return "/svc-item/" + m[1]; // 🛠 xizmat sahifasi
+    m = /^svc_(\d+)$/.exec(p) || /^[a-z0-9-]{1,48}_s(\d+)$/.exec(p); if (m) return "/svc-item/" + m[1]; // 🛠 xizmat sahifasi (aqua-wash_s12)
     m = /^svcb_(\d+)$/.exec(p); if (m) return "/svc-cab/" + m[1] + "?tab=book"; // 📅 egasi: bronlar
     m = /^qs_(\d+)$/.exec(p); if (m) return "/qs/" + m[1]; // ⚡ salon: narx taklifi
     m = /^qsm_(\d+)$/.exec(p); if (m) return "/my/ad/" + m[1]; // ⚡ sotuvchi: takliflar
@@ -5657,7 +5669,7 @@
     if (m) { var md = modelById(m[1]); if (md) { market.f.brandId = md.brand.id; market.f.modelId = md.id; market.loaded = false; } return "/"; }
     // Kanaldagi haftalik hisobotdan: «🔥 Arzon e'lonlar»
     if (p === "deal") { market.f.deal = true; market.loaded = false; return "/"; }
-    return { "new": "/new", evaluate: "/evaluate", my: "/my", services: "/services", svc_mine: "/svc-mine", svc_bookings: "/svc-bookings", credit: "/credit", admin: "/admin", admin_queue: "/admin/queue", admin_features: "/admin/features" }[p] || null;
+    return { "new": "/new", evaluate: "/evaluate", my: "/my", services: "/services", svc_mine: "/svc-mine", svc_bookings: "/svc-bookings", svc_add: "/svc-add", xizmat: "/svc-add", credit: "/credit", admin: "/admin", admin_queue: "/admin/queue", admin_features: "/admin/features" }[p] || null;
   }
   function boot() {
     app.innerHTML = ""; app.appendChild(skeleton());
