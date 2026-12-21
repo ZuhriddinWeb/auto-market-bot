@@ -7,6 +7,16 @@
   "use strict";
   var tg = window.Telegram && window.Telegram.WebApp;
   var inTelegram = !!(tg && tg.initData);
+  // 📱 Android ilova (Capacitor): User-Agent'da «ArzonidaApp» bo'ladi; kirish — «Telegram orqali kirish» kaliti bilan
+  var isNativeApp = /ArzonidaApp/.test(navigator.userAgent || "") && !inTelegram;
+  var appToken = null;
+  try { appToken = isNativeApp ? localStorage.getItem("appToken") : null; } catch (e) {}
+  function authHeaders(extra) {
+    var o = { "X-Telegram-Init-Data": tg && tg.initData ? tg.initData : "" };
+    if (appToken) o.Authorization = "Bearer " + appToken;
+    if (extra) for (var k in extra) o[k] = extra[k];
+    return o;
+  }
   var app = document.getElementById("app");
   var tabbar = document.getElementById("tabbar");
 
@@ -170,6 +180,7 @@
   }
   function openLink(url) {
     if (!url) return;
+    if (isNativeApp) { location.href = url; return; } // ilova tashqi havolalarni Telegram / brauzerda ochadi
     if (tg && /^https:\/\/t\.me\//.test(url) && tg.openTelegramLink) tg.openTelegramLink(url);
     else if (tg && tg.openLink) tg.openLink(url);
     else window.open(url, "_blank");
@@ -196,13 +207,17 @@
 
   function api(path, opts) {
     opts = opts || {};
-    var headers = { "X-Telegram-Init-Data": tg ? tg.initData : "" };
+    var headers = authHeaders();
     var body;
     if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opts.json); }
     return fetch(path, { method: opts.method || (opts.json !== undefined ? "POST" : "GET"), headers: headers, body: body })
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: "Server javobi noto'g'ri." }; }); })
       .catch(function () { return { ok: false, error: "Internet aloqasini tekshiring va qayta urinib ko'ring." }; })
-      .then(function (j) { if (j && j.ok === false && j.maintenance === true) showMaintenance(j); return j; });
+      .then(function (j) {
+        if (j && j.ok === false && j.maintenance === true) showMaintenance(j);
+        if (j && j.ok === false && j.code === "auth" && isNativeApp && appToken) { appToken = null; try { localStorage.removeItem("appToken"); } catch (e) {} setTimeout(boot, 0); }
+        return j;
+      });
   }
   // ⚡ Oldindan yuklash: ilova ochilayotganda (katalog va profil bilan bir vaqtda) bosh sahifa e'lonlari ham so'raladi —
   //   sekin internetda bitta to'liq «so'rov–javob» aylanishi tejaladi. Faqat aynan shu manzil so'ralsa ishlatiladi.
@@ -228,7 +243,7 @@
     try {
       fetch("/api/track", {
         method: "POST", keepalive: true,
-        headers: { "X-Telegram-Init-Data": tg ? tg.initData : "", "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(Object.assign({ event: event }, data || {})),
       }).catch(function () {});
     } catch (e) {}
@@ -237,7 +252,7 @@
     return new Promise(function (resolve) {
       var xhr = new XMLHttpRequest();
       xhr.open("POST", "/api/upload?kind=" + kind);
-      xhr.setRequestHeader("X-Telegram-Init-Data", tg ? tg.initData : "");
+      var ah = authHeaders(); for (var hk in ah) xhr.setRequestHeader(hk, ah[hk]);
       xhr.setRequestHeader("Content-Type", blob.type || (kind === "photo" ? "image/jpeg" : "video/mp4"));
       xhr.upload.onprogress = function (e) { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
       xhr.onload = function () { try { resolve(JSON.parse(xhr.responseText)); } catch (e) { resolve({ ok: false, error: "Yuklab bo'lmadi." }); } };
@@ -2307,6 +2322,7 @@
     }));
     var body = h("div");
     app.appendChild(seg); app.appendChild(body);
+    if (isNativeApp) app.appendChild(h("div", { class: "actions", style: "margin-top:24px" }, [h("button", { type: "button", class: "btn ghost", text: "Ilovadan chiqish", onclick: appLogout })]));
     body.appendChild(skeleton());
 
     if (tab === "ads") {
@@ -3143,6 +3159,7 @@
             h("div", { class: "sc-b" }, [
               h("div", { class: "sc-t" }, [h("b", { text: it.name }), it.partner ? h("span", { class: "sc-tag gold", text: "⭐️ Hamkor" }) : null]),
               h("div", { class: "sc-m", text: placeText(it.region, it.district) + (it.address ? " · " + it.address : "") }),
+              (it.cats || []).length > 1 ? h("div", { class: "sc-m", text: "Yana: " + it.cats.filter(function (x) { return x !== cat; }).map(function (x) { var cc = (r.cats || []).find(function (y) { return y.id === x; }); return cc ? cc.emoji + " " + cc.name : x; }).join(", ") }) : null,
               h("div", { class: "sc-tags" }, [svcStatus(it), it.open && it.queue >= 0 ? h("span", { class: "sc-st q", text: it.queue ? "Navbat: " + it.queue : "Navbat yo'q" }) : null]),
               it.minPrice ? h("div", { class: "sc-p", text: som(it.minPrice) + "dan" }) : it.note ? h("div", { class: "sc-n", text: it.note }) : null,
             ]),
@@ -3319,7 +3336,7 @@
 
   // 🛠 Xizmatni qo'shish arizasi
   function screenSvcAdd() {
-    var st = { cat: "", name: "", region: "", district: "", address: "", phone: "", hours: "", map: "", note: "" }, refs = {};
+    var st = { cats: [], name: "", region: "", district: "", address: "", phone: "", hours: "", map: "", note: "" }, refs = {};
     app.appendChild(h("h1", { class: "page", text: "Xizmatimni qo'shish" }));
     app.appendChild(h("p", { class: "page-sub", text: "Avtoservis, moyka, ehtiyot qismlar do'koni, evakuator yoki boshqa avto biznesingiz bo'lsa — katalogga qo'shing. Admin tekshirgach, mijozlar sizni shu yerdan topadi." }));
     var regBox = h("div"), catBox = h("div");
@@ -3329,12 +3346,27 @@
       regBox.innerHTML = "";
       if (!reg) return;
       if (reg.mode !== "paid") return regBox.appendChild(h("div", { class: "sc-free", text: "🎉 Hozir ro'yxatdan o'tish bepul!" + (reg.cabinet ? " Kabinet, narxlar va ochiq/yopiq holati — to'liq ochiq." : "") }));
-      var p = st.cat ? (reg.prices.find(function (x) { return x.id === st.cat; }) || {}).price : null;
-      regBox.appendChild(h("div", { class: "sc-alert", text: st.cat ? (p ? "💳 Bu tur uchun: " + som(p) + " / oy" + (reg.trial ? " · birinchi " + reg.trial + " kun bepul" : "") : "🆓 Bu tur uchun joylashtirish bepul") : "💳 Joylashtirish pullik" + (reg.trial ? ", birinchi " + reg.trial + " kun bepul" : "") + ". Narx xizmat turiga bog'liq — turini tanlang." }));
+      var pc = st.cats[0] || "";
+      var p = pc ? (reg.prices.find(function (x) { return x.id === pc; }) || {}).price : null;
+      regBox.appendChild(h("div", { class: "sc-alert", text: pc ? (p ? "💳 Bu tur uchun: " + som(p) + " / oy" + (reg.trial ? " · birinchi " + reg.trial + " kun bepul" : "") : "🆓 Bu tur uchun joylashtirish bepul") : "💳 Joylashtirish pullik" + (reg.trial ? ", birinchi " + reg.trial + " kun bepul" : "") + ". Narx xizmat turiga bog'liq — turini tanlang." }));
     }
     api("/api/services").then(function (r) {
       reg = r.reg || null; drawReg();
-      catBox.appendChild(field(refs, "cat", "Xizmat turi", chipGroup(null, function () { return (r.cats || []).map(function (c) { return { id: c.id, name: c.emoji + " " + c.name }; }); }, function (x) { return st.cat === x.id; }, function (x) { st.cat = x.id; drawReg(); })));
+      // 🧩 Bir nechta tur tanlash mumkin (masalan: servis + diagnostika + shina). Birinchi tanlangani — asosiy
+      var catHelp = h("p", { class: "help", style: "margin:6px 2px 0" });
+      function drawCatHelp() {
+        var first = (r.cats || []).find(function (c) { return c.id === st.cats[0]; });
+        catHelp.textContent = st.cats.length ? (st.cats.length + " ta tur tanlandi · asosiysi: " + (first ? first.emoji + " " + first.name : "") + (reg && reg.mode === "paid" ? " (tarif shu bo'yicha)" : "")) : "Bir nechta tanlash mumkin — mijozlar sizni har bir tur bo'limida topadi.";
+      }
+      var catChips = chipGroup(null, function () { return (r.cats || []).map(function (c) { return { id: c.id, name: c.emoji + " " + c.name }; }); }, function (x) { return st.cats.indexOf(x.id) >= 0; }, function (x) {
+        var k = st.cats.indexOf(x.id);
+        if (k >= 0) st.cats.splice(k, 1);
+        else if (st.cats.length >= 5) { toast("Ko'pi bilan 5 ta tur"); return; }
+        else st.cats.push(x.id);
+        drawCatHelp(); drawReg();
+      });
+      drawCatHelp();
+      catBox.appendChild(field(refs, "cat", "Xizmat turlari", h("div", null, [catChips, catHelp])));
     });
     var dist = districtField(st, "Tuman tanlang (ixtiyoriy)");
     app.appendChild(h("div", { class: "group" }, [
@@ -3350,7 +3382,7 @@
     ]));
     setMain("Ariza yuborish", function () {
       mainBusy(true);
-      api("/api/services/apply", { json: { cat: st.cat, name: st.name, region: st.region, district: st.district, address: st.address, phone: st.phone, hours: st.hours, map_url: st.map, note: st.note } }).then(function (r) {
+      api("/api/services/apply", { json: { cat: st.cats[0] || "", cats: st.cats, name: st.name, region: st.region, district: st.district, address: st.address, phone: st.phone, hours: st.hours, map_url: st.map, note: st.note } }).then(function (r) {
         mainBusy(false);
         if (!r.ok) return toast(r.error || "Xatolik");
         haptic("success"); setMain(null); app.innerHTML = "";
@@ -3575,7 +3607,7 @@
       drawCars();
     }
     function drawProfile(box, it) {
-      var st = { name: it.name, phone: it.phone, region: it.region, district: it.district || "", address: it.address || "", hours: it.hours || "", map: it.map || "", note: it.note || "", about: it.about || "" }, refs = {};
+      var st = { name: it.name, phone: it.phone, region: it.region, district: it.district || "", address: it.address || "", hours: it.hours || "", map: it.map || "", note: it.note || "", about: it.about || "", cats: (it.cats || [it.cat]).slice() }, refs = {};
       var photo = { url: it.photo, token: null, remove: false, status: null };
       var phBox = h("div", { class: "photos" });
       var input = h("input", { type: "file", accept: "image/*", class: "file-input", "aria-label": "Rasm" });
@@ -3599,6 +3631,13 @@
       box.appendChild(h("div", { class: "group" }, [h("div", { class: "field" }, [h("span", { class: "label", text: "Rasm (bino, ish joyi)" }), phBox, input])]));
       box.appendChild(h("div", { class: "group", style: "margin-top:12px" }, [
         field(refs, "name", "Nomi", textInput(st, "name", { maxlength: "80" })),
+        field(refs, "cats", "Xizmat turlari", h("div", null, [chipGroup(null, function () { return (it.allCats || []).map(function (c) { return { id: c.id, name: c.emoji + " " + c.name + (c.id === it.cat ? " · asosiy" : "") }; }); },
+          function (x) { return st.cats.indexOf(x.id) >= 0; },
+          function (x) {
+            if (x.id === it.cat) { toast("Asosiy turni o'zgartirish — admin orqali"); return; }
+            var k = st.cats.indexOf(x.id);
+            if (k >= 0) st.cats.splice(k, 1); else if (st.cats.length >= 5) { toast("Ko'pi bilan 5 ta tur"); return; } else st.cats.push(x.id);
+          }), h("p", { class: "help", style: "margin:6px 2px 0", text: "Mijozlar sizni tanlangan har bir tur bo'limida topadi." })])),
         field(refs, "phone", "Telefon", textInput(st, "phone", { type: "tel", inputmode: "tel", maxlength: "40" })),
         field(refs, "hours", "Ish vaqti", textInput(st, "hours", { maxlength: "60", placeholder: "08:00–20:00, yakshanba dam" })),
         field(refs, "region", "Viloyat", selectBox(st, "region", (catalog.options && catalog.options.regions) || [], "Tanlang", function () { st.district = ""; dist.refresh(); })),
@@ -3611,7 +3650,7 @@
       setMain("Saqlash", function () {
         if (photo.status === "uploading") return toast("Rasm yuklanmoqda…");
         mainBusy(true);
-        post({ action: "profile", name: st.name, phone: st.phone, hours: st.hours, region: st.region, district: st.district, address: st.address, map_url: st.map, note: st.note, about: st.about, photoToken: photo.token || null, removePhoto: photo.remove }).then(function (r) {
+        post({ action: "profile", cats: st.cats, name: st.name, phone: st.phone, hours: st.hours, region: st.region, district: st.district, address: st.address, map_url: st.map, note: st.note, about: st.about, photoToken: photo.token || null, removePhoto: photo.remove }).then(function (r) {
           mainBusy(false);
           if (!r.ok) return toast(r.error || "Xatolik");
           haptic("success"); toast("✅ Saqlandi"); load();
@@ -3769,7 +3808,7 @@
         function row(it) {
           var a = function (action, t, cls) { return h("button", { type: "button", class: "ap-mini" + (cls ? " " + cls : ""), text: t, onclick: function () { if (action === "delete") return confirmBox("«" + it.name + "» butunlay o'chirilsinmi?", function () { svcAdm({ id: it.id, action: action }).then(function (x) { toast(x.ok ? "✅" : x.error); load(); }); }); svcAdm({ id: it.id, action: action }).then(function (x) { toast(x.ok ? "✅" : x.error); load(); }); } }); };
           return h("div", { class: "svc-card" + (it.partner ? " partner" : "") }, [
-            h("div", { class: "svc-h" }, [h("b", { text: "#" + it.id + " " + it.name }), h("span", { class: "svc-pt", text: catName(it.cat) })]),
+            h("div", { class: "svc-h" }, [h("b", { text: "#" + it.id + " " + it.name }), h("span", { class: "svc-pt", text: (it.cats || [it.cat]).map(catName).join(" · ") })]),
             h("div", { class: "svc-m", text: "🚩 " + placeText(it.region, it.district) + (it.address ? ", " + it.address : "") + " · 📞 " + it.phone }),
             h("div", { class: "svc-m", text: billTxt(it.billing, it.status) + " · 👁 " + (it.views || 0) + " · 📞 " + (it.calls || 0) + (it.owner ? " · 👤 " + it.owner : " · egasi yo'q") }),
             it.note ? h("p", { class: "svc-n", text: it.note }) : null,
@@ -5671,9 +5710,52 @@
     if (p === "deal") { market.f.deal = true; market.loaded = false; return "/"; }
     return { "new": "/new", evaluate: "/evaluate", my: "/my", services: "/services", svc_mine: "/svc-mine", svc_bookings: "/svc-bookings", svc_add: "/svc-add", xizmat: "/svc-add", credit: "/credit", admin: "/admin", admin_queue: "/admin/queue", admin_features: "/admin/features" }[p] || null;
   }
+  // 📱 Android ilova: «Telegram orqali kirish» — botda «✅ Kirish» bosilgach, ilova o'zi kiradi
+  var loginPoll = null, loginCheck = null;
+  function appLogin() {
+    if (loginPoll) { clearInterval(loginPoll); loginPoll = null; }
+    var status = h("p", { class: "help", style: "text-align:center;margin-top:12px" });
+    var nonce = null, until = 0;
+    function check() {
+      if (!nonce) return;
+      if (Date.now() > until) { clearInterval(loginPoll); loginPoll = null; nonce = null; status.textContent = "⌛️ Vaqt tugadi. Qayta bosing."; return; }
+      fetch("/api/app/login/poll?nonce=" + nonce).then(function (r) { return r.json(); }).then(function (r) {
+        if (r && r.token) {
+          clearInterval(loginPoll); loginPoll = null; nonce = null;
+          appToken = r.token; try { localStorage.setItem("appToken", r.token); } catch (e) {}
+          boot();
+        } else if (r && (r.status === "no" || r.status === "expired" || r.status === "used")) { clearInterval(loginPoll); loginPoll = null; nonce = null; status.textContent = r.error || "Qayta urinib ko'ring."; }
+      }).catch(function () {});
+    }
+    loginCheck = check;
+    function startLogin() {
+      status.textContent = "Bog'lanmoqda…";
+      fetch("/api/app/login/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ device: (navigator.userAgent.match(/Android [\d.]+;[^;)]*/) || ["Android"])[0].slice(0, 80) }) })
+        .then(function (r) { return r.json(); }).then(function (r) {
+          if (!r || !r.ok) { status.textContent = (r && r.error) || "Xatolik. Qayta urinib ko'ring."; return; }
+          nonce = r.nonce; until = Date.now() + (r.ttl || 600) * 1000;
+          status.textContent = "Telegram'da «✅ Kirish» ni bosing va shu yerga qayting…";
+          if (loginPoll) clearInterval(loginPoll);
+          loginPoll = setInterval(check, 2500);
+          location.href = r.url;
+        }).catch(function () { status.textContent = "Internet aloqasini tekshiring."; });
+    }
+    gate("Avto Bozor'ga xush kelibsiz", "E'lonlar, avto xizmatlar va kabinetingiz — Telegram'dagi hisobingiz bilan bir xil. Kirish uchun Telegram'da bitta tugmani bosasiz.", [
+      h("button", { type: "button", class: "btn", text: "✈️ Telegram orqali kirish", onclick: startLogin }),
+      status,
+    ]);
+  }
+  // Telegram'dan ilovaga qaytganda — kutmasdan darhol tekshiramiz
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && loginPoll && loginCheck) loginCheck(); });
+  function appLogout() {
+    confirmBox("Ilovadan chiqasizmi? Keyin Telegram orqali qayta kirasiz.", function () {
+      api("/api/app/logout", { json: {} }).then(function () { appToken = null; try { localStorage.removeItem("appToken"); } catch (e) {} boot(); });
+    });
+  }
   function boot() {
     app.innerHTML = ""; app.appendChild(skeleton());
-    if (!inTelegram) {
+    if (isNativeApp && !appToken) return appLogin();
+    if (!inTelegram && !isNativeApp) {
       gate("Ilovani Telegramda oching", "Bu sahifa @arzonida_bot ichida ishlaydi. Botga kiring va pastdagi «📱 Ilova» tugmasini bosing.");
       return;
     }

@@ -43,6 +43,10 @@ function createServices(d) {
   const on = () => isAutoOn("services_dir");
   const cabOn = () => on() && isAutoOn("svc_cabinet");
   const catOf = (id) => SVC_CATS.find((c) => c.id === id);
+  // Xizmatning barcha turlari: asosiysi birinchi
+  const catsOf = (r) => { const out = [r.cat]; String(r.cats || "").split(",").forEach((x) => { x = x.trim(); if (catOf(x) && !out.includes(x)) out.push(x); }); return out.filter(Boolean); };
+  const hasCat = (r, id) => r.cat === id || String(r.cats || "").split(",").includes(id);
+  const MAX_CATS = 5;
   const DIST = d.DIST || null;
 
   // ---------- 💳 Narx sozlamalari ----------
@@ -91,6 +95,8 @@ function createServices(d) {
       "ALTER TABLE ads ADD COLUMN inspected VARCHAR(80) NULL",
       // 🏪 Kabinet
       "ALTER TABLE services ADD COLUMN district VARCHAR(60) NULL",
+      // 🧩 Bitta xizmat — bir nechta tur (masalan: servis + diagnostika + shina). cat — asosiy tur (tarif shu bo'yicha)
+      "ALTER TABLE services ADD COLUMN cats VARCHAR(120) NULL",
       "ALTER TABLE services ADD COLUMN hours VARCHAR(60) NULL",
       "ALTER TABLE services ADD COLUMN about VARCHAR(600) NULL",
       "ALTER TABLE services ADD COLUMN photo VARCHAR(200) NULL",
@@ -122,6 +128,12 @@ function createServices(d) {
     s.map_url = map || null;
     const dist = clean(b.district, 60);
     s.district = dist && DIST && DIST.valid && DIST.valid(s.region, dist) ? dist : null;
+    // Bir nechta tur: b.cats = ["service","diag",…]; asosiysi — b.cat (yo'q bo'lsa birinchisi)
+    const list = (Array.isArray(b.cats) ? b.cats : String(b.cats || "").split(",")).map((x) => String(x).trim()).filter((x, i, a) => catOf(x) && a.indexOf(x) === i);
+    if (!s.cat && list.length) s.cat = list[0];
+    if (s.cat && !list.includes(s.cat)) list.unshift(s.cat);
+    if (list.length > MAX_CATS) return { error: `Ko'pi bilan ${MAX_CATS} ta xizmat turi tanlang.` };
+    s.cats = list.length > 1 ? list.join(",") : null;
     if (!s.cat) return { error: "Xizmat turini tanlang." };
     if (s.name.length < 2) return { error: "Nomini yozing." };
     if (!/\d{7,}/.test(s.phone.replace(/\D/g, ""))) return { error: "Telefon raqamini yozing." };
@@ -131,7 +143,7 @@ function createServices(d) {
   // Rasm havolasi webapp'da imzolanadi; bu yerda faqat «bor/yo'q» va kesh uchun qisqa belgi
   const photoTag = (r) => (r.photo ? require("crypto").createHash("sha1").update(String(r.photo)).digest("hex").slice(0, 8) : null);
   const pub = (r) => ({
-    id: r.id, cat: r.cat, name: r.name, region: r.region, district: r.district || null, address: r.address, phone: r.phone, map: r.map_url, note: r.note,
+    id: r.id, cat: r.cat, cats: catsOf(r), name: r.name, region: r.region, district: r.district || null, address: r.address, phone: r.phone, map: r.map_url, note: r.note,
     partner: Number(r.partner) === 1, status: r.status, calls: Number(r.calls) || 0, views: Number(r.views) || 0,
     hours: r.hours || "", about: r.about || "", open: r.is_open == null ? true : Number(r.is_open) === 1, queue: r.queue == null ? -1 : Number(r.queue),
     ph: photoTag(r), updated: r.items_at ? new Date(r.items_at).toISOString() : null, owner: r.user_id ? Number(r.user_id) : null,
@@ -143,7 +155,7 @@ function createServices(d) {
   }
   async function list({ cat, region, district } = {}) {
     const where = ["status = 'active'"], p = [];
-    if (cat && catOf(cat)) { where.push("cat = ?"); p.push(cat); }
+    if (cat && catOf(cat)) { where.push("(cat = ? OR FIND_IN_SET(?, cats))"); p.push(cat, cat); }
     if (region) { where.push("region = ?"); p.push(region); }
     if (region && district) { where.push("district = ?"); p.push(district); }
     const [rows] = await db.execute(`SELECT * FROM services WHERE ${where.join(" AND ")} ORDER BY partner DESC, is_open DESC, calls DESC, id DESC LIMIT 300`, p).catch(() => [[]]);
@@ -153,7 +165,7 @@ function createServices(d) {
   }
   async function counts() {
     const [rows] = await db.execute("SELECT * FROM services WHERE status = 'active'").catch(() => [[]]);
-    const m = {}; rows.filter(visible).forEach((r) => (m[r.cat] = (m[r.cat] || 0) + 1)); return m;
+    const m = {}; rows.filter(visible).forEach((r) => catsOf(r).forEach((c) => (m[c] = (m[c] || 0) + 1))); return m;
   }
   // Ro'yxatdan o'tish shartlari (ariza formasida ko'rsatiladi)
   function regInfo() {
@@ -166,10 +178,11 @@ function createServices(d) {
     const [[c]] = await db.execute("SELECT COUNT(*) c FROM services WHERE user_id = ? AND created_at >= NOW() - INTERVAL 1 DAY", [user.id]);
     if (c && c.c >= 3) return { ok: false, error: "Bugun 3 ta ariza yubordingiz — ertaga urinib ko'ring." };
     const s = v.s;
-    const [ins] = await db.execute("INSERT INTO services (cat, name, region, district, address, phone, map_url, note, hours, status, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)", [s.cat, s.name, s.region, s.district, s.address, s.phone, s.map_url, s.note, s.hours || null, user.id]);
+    const [ins] = await db.execute("INSERT INTO services (cat, cats, name, region, district, address, phone, map_url, note, hours, status, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)", [s.cat, s.cats, s.name, s.region, s.district, s.address, s.phone, s.map_url, s.note, s.hours || null, user.id]);
     const cat = catOf(s.cat);
     const fee = mode() === "paid" ? catPrice(s.cat) : 0;
-    const html = `🛠 <b>Yangi xizmat arizasi</b> #${ins.insertId}\n\n${cat.emoji} ${esc(cat.name)}\n🏷 <b>${esc(s.name)}</b>\n🚩 ${esc(s.region)}${s.district ? ", " + esc(s.district) : ""}${s.address ? ", " + esc(s.address) : ""}\n📞 ${esc(s.phone)}${s.hours ? "\n🕘 " + esc(s.hours) : ""}${s.note ? "\n💬 " + esc(s.note) : ""}${s.map_url ? "\n📍 " + esc(s.map_url) : ""}\n👤 <a href="tg://user?id=${user.id}">${esc(user.first_name || "foydalanuvchi")}</a>\n💳 ${fee ? `Pullik: ${spaced(fee)} so'm/oy${trialDays() ? ` (${trialDays()} kun bepul sinov)` : ""}` : "Bepul"}`;
+    const catLine = (s.cats ? s.cats.split(",") : [s.cat]).map((x) => { const c = catOf(x); return `${c.emoji} ${esc(c.name)}`; }).join(", ");
+    const html = `🛠 <b>Yangi xizmat arizasi</b> #${ins.insertId}\n\n${catLine}\n🏷 <b>${esc(s.name)}</b>\n🚩 ${esc(s.region)}${s.district ? ", " + esc(s.district) : ""}${s.address ? ", " + esc(s.address) : ""}\n📞 ${esc(s.phone)}${s.hours ? "\n🕘 " + esc(s.hours) : ""}${s.note ? "\n💬 " + esc(s.note) : ""}${s.map_url ? "\n📍 " + esc(s.map_url) : ""}\n👤 <a href="tg://user?id=${user.id}">${esc(user.first_name || "foydalanuvchi")}</a>\n💳 ${fee ? `Pullik: ${spaced(fee)} so'm/oy${trialDays() ? ` (${trialDays()} kun bepul sinov)` : ""}` : "Bepul"}`;
     await adminNotice(ins.insertId, html);
     return { ok: true, id: ins.insertId };
   }
@@ -190,8 +203,8 @@ function createServices(d) {
     if (!rows.length) return ctx.reply("🛠 Tasdiqlanmagan xizmat arizasi yo'q.");
     await ctx.reply(`🛠 Tasdiqlanmagan arizalar: ${rows.length} ta`);
     for (const r of rows) {
-      const c = catOf(r.cat) || { emoji: "🛠", name: r.cat };
-      await adminNotice(r.id, `🛠 <b>Xizmat arizasi</b> #${r.id}\n\n${c.emoji} ${esc(c.name)}\n🏷 <b>${esc(r.name)}</b>\n🚩 ${esc(r.region)}${r.district ? ", " + esc(r.district) : ""}${r.address ? ", " + esc(r.address) : ""}\n📞 ${esc(r.phone)}${r.hours ? "\n🕘 " + esc(r.hours) : ""}${r.note ? "\n💬 " + esc(r.note) : ""}${r.user_id ? `\n👤 ID: ${r.user_id}` : ""}`);
+      const catLine = catsOf(r).map((x) => { const c = catOf(x) || { emoji: "🛠", name: x }; return `${c.emoji} ${esc(c.name)}`; }).join(", ");
+      await adminNotice(r.id, `🛠 <b>Xizmat arizasi</b> #${r.id}\n\n${catLine}\n🏷 <b>${esc(r.name)}</b>\n🚩 ${esc(r.region)}${r.district ? ", " + esc(r.district) : ""}${r.address ? ", " + esc(r.address) : ""}\n📞 ${esc(r.phone)}${r.hours ? "\n🕘 " + esc(r.hours) : ""}${r.note ? "\n💬 " + esc(r.note) : ""}${r.user_id ? `\n👤 ID: ${r.user_id}` : ""}`);
     }
   });
   const notify = (uid, text) => (uid ? bot.api.sendMessage(Number(uid), text, { parse_mode: "HTML" }).catch(() => {}) : null);
@@ -251,7 +264,7 @@ function createServices(d) {
     return { ok: true };
   }
   async function adminCreate(body) { const v = validate(body); if (v.error) return { ok: false, error: v.error }; const s = v.s;
-    const [ins] = await db.execute("INSERT INTO services (cat, name, region, district, address, phone, map_url, note, hours, status, partner) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)", [s.cat, s.name, s.region, s.district, s.address, s.phone, s.map_url, s.note, s.hours || null, body.partner ? 1 : 0]);
+    const [ins] = await db.execute("INSERT INTO services (cat, cats, name, region, district, address, phone, map_url, note, hours, status, partner) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)", [s.cat, s.cats, s.name, s.region, s.district, s.address, s.phone, s.map_url, s.note, s.hours || null, body.partner ? 1 : 0]);
     if (mode() === "paid") await db.execute(`UPDATE services SET paid_until = NOW() + INTERVAL ${trialDays()} DAY WHERE id = ?`, [ins.insertId]);
     return { ok: true, id: ins.insertId }; }
   async function adminList() {
@@ -305,7 +318,7 @@ function createServices(d) {
     const [[pay]] = await db.execute("SELECT id, months, amount, created_at FROM service_pays WHERE service_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1", [id]).catch(() => [[null]]);
     const cat = catOf(r.cat) || { name: r.cat, emoji: "🛠" };
     const bk = B();
-    return { ok: true, item: { ...pub(r), catName: cat.name, catEmoji: cat.emoji, kind: bk ? bk.kindOf(r.cat) : null, link: linkOf(r) }, book: bk && bk.on() ? { on: true, cars: bk.carsOn() ? bk.CARS : null } : null, items: items.map(itemPub), billing: billing(r), visible: visible(r), pendingPay: pay ? { months: pay.months, amount: Number(pay.amount) } : null };
+    return { ok: true, item: { ...pub(r), catName: cat.name, catEmoji: cat.emoji, kind: bk ? bk.kindOf(r.cat) : null, link: linkOf(r), allCats: SVC_CATS }, book: bk && bk.on() ? { on: true, cars: bk.carsOn() ? bk.CARS : null } : null, items: items.map(itemPub), billing: billing(r), visible: visible(r), pendingPay: pay ? { months: pay.months, amount: Number(pay.amount) } : null };
   }
   async function cabAction(id, user, b) {
     if (!cabOn()) return { ok: false, error: "Kabinet vaqtincha o'chirilgan." };
@@ -315,11 +328,12 @@ function createServices(d) {
     if (a === "open") { await db.execute("UPDATE services SET is_open = ? WHERE id = ?", [b.value ? 1 : 0, id]); return { ok: true }; }
     if (a === "queue") { const q = Math.max(-1, Math.min(99, toInt(b.value, -1))); await db.execute("UPDATE services SET queue = ? WHERE id = ?", [q, id]); return { ok: true, queue: q }; }
     if (a === "profile") {
-      const v = validate({ ...pub(r), map_url: r.map_url, ...b, cat: r.cat }); if (v.error) return { ok: false, error: v.error };
+      const v = validate({ ...pub(r), map_url: r.map_url, ...b, cat: r.cat, cats: Array.isArray(b.cats) ? b.cats : catsOf(r) }); if (v.error) return { ok: false, error: v.error };
       const s = v.s, about = cleanML(b.about, 600);
       const photo = b.photo === null ? null : typeof b.photo === "string" && /^[A-Za-z0-9_\-]{20,200}$/.test(b.photo) ? b.photo : r.photo;
-      await db.execute("UPDATE services SET name = ?, region = ?, district = ?, address = ?, phone = ?, map_url = ?, note = ?, hours = ?, about = ?, photo = ? WHERE id = ?",
-        [s.name, s.region, s.district, s.address, s.phone, s.map_url, s.note, s.hours || null, about || null, photo, id]);
+      await db.execute("UPDATE services SET name = ?, region = ?, district = ?, address = ?, phone = ?, map_url = ?, note = ?, hours = ?, about = ?, photo = ?, cats = ? WHERE id = ?",
+        [s.name, s.region, s.district, s.address, s.phone, s.map_url, s.note, s.hours || null, about || null, photo, s.cats, id]);
+      snapAt = 0; // bosh oyna statistikasi yangilansin
       if (s.name !== r.name || s.phone !== r.phone)
         bot.api.sendMessage(ADMIN_ID, `✏️ <b>Xizmat ma'lumoti o'zgardi</b> #${id}\n${s.name !== r.name ? `🏷 ${esc(r.name)} → <b>${esc(s.name)}</b>\n` : ""}${s.phone !== r.phone ? `📞 ${esc(r.phone)} → <b>${esc(s.phone)}</b>\n` : ""}<i>Kerak bo'lsa: ilova → Admin → Avto xizmatlar</i>`, { parse_mode: "HTML" }).catch(() => {});
       return { ok: true };
@@ -433,7 +447,7 @@ function createServices(d) {
     const [[pend]] = await db.execute("SELECT COUNT(*) c FROM service_pays WHERE status = 'pending'").catch(() => [[{ c: 0 }]]);
     return {
       ok: true, mode: mode(), trial: trialDays(), disc: discounts(), cabinet: cabOn(), bannerUntil: Number(getSetting("svc:banner_until")) || 0,
-      cats: SVC_CATS.map((c) => ({ ...c, price: catPrice(c.id), count: rows.filter((r) => r.cat === c.id).length })),
+      cats: SVC_CATS.map((c) => ({ ...c, price: catPrice(c.id), count: rows.filter((r) => hasCat(r, c.id)).length })),
       codes: codes.map((c) => ({ code: c.code, kind: c.kind, value: Number(c.value), max: Number(c.max_uses), used: Number(c.used), until: c.until ? fmtDate(c.until) : null, active: Number(c.active) === 1 })),
       stats: { active: rows.length, paying: paying.length, expired: expired.length, free: rows.length - paying.length, pendingPays: Number(pend.c) || 0 },
     };
@@ -531,10 +545,10 @@ function createServices(d) {
     if (snap && Date.now() - snapAt < 60000) return snap;
     if (snapP) return snapP;
     snapP = (async () => {
-      const [rows] = await db.execute("SELECT id, cat, region, district, status, fee_mode, fee_custom, paid_until FROM services WHERE status = 'active'").catch(() => [[]]);
+      const [rows] = await db.execute("SELECT id, cat, cats, region, district, status, fee_mode, fee_custom, paid_until FROM services WHERE status = 'active'").catch(() => [[]]);
       const vis = rows.filter(visible);
       const mp = await minPrices(vis.map((r) => r.id)).catch(() => ({}));
-      snap = vis.map((r) => ({ cat: r.cat, region: r.region, district: r.district, min: mp[r.id] || 0 })); snapAt = Date.now();
+      snap = vis.map((r) => ({ cat: r.cat, all: catsOf(r), region: r.region, district: r.district, min: mp[r.id] || 0 })); snapAt = Date.now();
       return snap;
     })().finally(() => { snapP = null; });
     return snapP;
@@ -557,7 +571,7 @@ function createServices(d) {
     if (district && inDist.length >= 3) { level = "district"; list = inDist; }
     else if (region && inReg.length) { level = "region"; list = inReg; }
     const cats = HOME_CATS.map((id) => {
-      const c = catOf(id), xs = list.filter((x) => x.cat === id), mins = xs.map((x) => x.min).filter(Boolean);
+      const c = catOf(id), xs = list.filter((x) => x.all.includes(id)), mins = xs.map((x) => x.min).filter(Boolean);
       return { id, name: c.name, emoji: c.emoji, n: xs.length, min: mins.length ? Math.min(...mins) : 0 };
     });
     return { ok: true, place: { region, district, level, source, saved: !!(u && u.svc_region) }, total: list.length, cats };
