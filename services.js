@@ -169,10 +169,31 @@ function createServices(d) {
     const [ins] = await db.execute("INSERT INTO services (cat, name, region, district, address, phone, map_url, note, hours, status, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)", [s.cat, s.name, s.region, s.district, s.address, s.phone, s.map_url, s.note, s.hours || null, user.id]);
     const cat = catOf(s.cat);
     const fee = mode() === "paid" ? catPrice(s.cat) : 0;
-    bot.api.sendMessage(ADMIN_ID, `🛠 <b>Yangi xizmat arizasi</b> #${ins.insertId}\n\n${cat.emoji} ${esc(cat.name)}\n🏷 <b>${esc(s.name)}</b>\n🚩 ${esc(s.region)}${s.district ? ", " + esc(s.district) : ""}${s.address ? ", " + esc(s.address) : ""}\n📞 ${esc(s.phone)}${s.hours ? "\n🕘 " + esc(s.hours) : ""}${s.note ? "\n💬 " + esc(s.note) : ""}${s.map_url ? "\n📍 " + esc(s.map_url) : ""}\n👤 <a href="tg://user?id=${user.id}">${esc(user.first_name || "foydalanuvchi")}</a>\n💳 ${fee ? `Pullik: ${spaced(fee)} so'm/oy${trialDays() ? ` (${trialDays()} kun bepul sinov)` : ""}` : "Bepul"}`,
-      { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("✅ Tasdiqlash", `svc_ok:${ins.insertId}`).text("❌ Rad etish", `svc_no:${ins.insertId}`).row().text("⭐️ Hamkor qilib tasdiqlash", `svc_pt:${ins.insertId}`).row().text("🆓 Bepul qilib tasdiqlash", `svc_fr:${ins.insertId}`) }).catch(() => {});
+    const html = `🛠 <b>Yangi xizmat arizasi</b> #${ins.insertId}\n\n${cat.emoji} ${esc(cat.name)}\n🏷 <b>${esc(s.name)}</b>\n🚩 ${esc(s.region)}${s.district ? ", " + esc(s.district) : ""}${s.address ? ", " + esc(s.address) : ""}\n📞 ${esc(s.phone)}${s.hours ? "\n🕘 " + esc(s.hours) : ""}${s.note ? "\n💬 " + esc(s.note) : ""}${s.map_url ? "\n📍 " + esc(s.map_url) : ""}\n👤 <a href="tg://user?id=${user.id}">${esc(user.first_name || "foydalanuvchi")}</a>\n💳 ${fee ? `Pullik: ${spaced(fee)} so'm/oy${trialDays() ? ` (${trialDays()} kun bepul sinov)` : ""}` : "Bepul"}`;
+    await adminNotice(ins.insertId, html);
     return { ok: true, id: ins.insertId };
   }
+  // 🔔 Adminga ariza xabari — HTML xato bersa oddiy matn bilan qayta yuboriladi, xato logga yoziladi (jim yo'qolmaydi)
+  const appKb = (id) => new InlineKeyboard().text("✅ Tasdiqlash", `svc_ok:${id}`).text("❌ Rad etish", `svc_no:${id}`).row().text("⭐️ Hamkor qilib tasdiqlash", `svc_pt:${id}`).row().text("🆓 Bepul qilib tasdiqlash", `svc_fr:${id}`);
+  async function adminNotice(id, html) {
+    try { await bot.api.sendMessage(ADMIN_ID, html, { parse_mode: "HTML", reply_markup: appKb(id), link_preview_options: { is_disabled: true } }); return true; }
+    catch (e) { console.error(`🛠 Xizmat arizasi #${id}: adminga HTML xabar ketmadi:`, e.description || e.message); }
+    try {
+      const plain = html.replace(/<a [^>]*>([^<]*)<\/a>/g, "$1").replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+      await bot.api.sendMessage(ADMIN_ID, plain.slice(0, 4000), { reply_markup: appKb(id) }); return true;
+    } catch (e) { console.error(`🛠 Xizmat arizasi #${id}: adminga oddiy xabar ham ketmadi:`, e.description || e.message); return false; }
+  }
+  // /arizalar — tasdiqlanmagan xizmat arizalari (xabar kelmay qolsa ham shu yerdan ko'rinadi)
+  bot.command(["arizalar", "xizmat_arizalar"], async (ctx) => {
+    if (ctx.from.id !== ADMIN_ID) return;
+    const [rows] = await db.execute("SELECT * FROM services WHERE status = 'pending' ORDER BY id DESC LIMIT 15").catch(() => [[]]);
+    if (!rows.length) return ctx.reply("🛠 Tasdiqlanmagan xizmat arizasi yo'q.");
+    await ctx.reply(`🛠 Tasdiqlanmagan arizalar: ${rows.length} ta`);
+    for (const r of rows) {
+      const c = catOf(r.cat) || { emoji: "🛠", name: r.cat };
+      await adminNotice(r.id, `🛠 <b>Xizmat arizasi</b> #${r.id}\n\n${c.emoji} ${esc(c.name)}\n🏷 <b>${esc(r.name)}</b>\n🚩 ${esc(r.region)}${r.district ? ", " + esc(r.district) : ""}${r.address ? ", " + esc(r.address) : ""}\n📞 ${esc(r.phone)}${r.hours ? "\n🕘 " + esc(r.hours) : ""}${r.note ? "\n💬 " + esc(r.note) : ""}${r.user_id ? `\n👤 ID: ${r.user_id}` : ""}`);
+    }
+  });
   const notify = (uid, text) => (uid ? bot.api.sendMessage(Number(uid), text, { parse_mode: "HTML" }).catch(() => {}) : null);
   async function getRow(id) { const [[r]] = await db.execute("SELECT * FROM services WHERE id = ?", [id]); return r || null; }
   // Muddatni uzaytirish (oy). Tugagan bo'lsa — hozirdan boshlab.
