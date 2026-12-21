@@ -1990,6 +1990,8 @@ function startWebApp(deps) {
       sendJson(s, 200, { on: true, ...(await S.homeInfo(u, { region: p.get("region") || "", district: p.get("district") || "", ctx: p.get("ctx") || "" })) });
     }],
     ["POST", /^\/api\/svc\/home$/, async (q, s, u) => { const S = deps.services; const r = S ? await S.setHome(u, await readJson(q)) : { ok: false }; sendJson(s, 200, r); }],
+    // 🔔 Android ilova: push tokenini ro'yxatdan o'tkazish
+    ["POST", /^\/api\/app\/push-token$/, async (q, s, u) => { const P = deps.push; const b = await readJson(q); sendJson(s, 200, P ? (b.remove ? await P.unregister(u, b.token) : await P.register(u, b.token, b.platform)) : { ok: false }); }],
     ["GET", /^\/api\/svc\/mine$/, async (q, s, u) => { const S = deps.services; sendJson(s, 200, { ok: true, on: !!(S && S.cabOn()), items: S && S.on() ? (await S.mine(u)).map(svcPhoto) : [] }); }],
     ["GET", /^\/api\/svc\/cab\/(\d+)$/, async (q, s, u, m) => { const S = deps.services; const r = S ? await S.cabinet(int(m[1]), u) : { ok: false, error: "Topilmadi" }; if (r.ok) svcPhoto(r.item); sendJson(s, r.ok ? 200 : 400, r); }],
     ["POST", /^\/api\/svc\/cab\/(\d+)$/, async (q, s, u, m) => { const S = deps.services; const b = await readJson(q);
@@ -2128,9 +2130,23 @@ function startWebApp(deps) {
       const ab = req.method === "GET" && p.match(/^\/api\/admin-blob\/([a-f0-9]{24})$/);
       if (ab) return handleAdminBlob(req, res, ab[1]);
 
+      // 📱 Android ilova: kirish (hali kalit yo'q — shuning uchun tekshiruvdan oldin)
+      if (deps.appAuth && req.method === "POST" && p === "/api/app/login/start") {
+        const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+        let b = {}; try { b = await readJson(req); } catch (e) {}
+        const r = await deps.appAuth.start(ip, b.device); return sendJson(res, r.ok ? 200 : 429, r);
+      }
+      if (deps.appAuth && req.method === "GET" && p === "/api/app/login/poll") {
+        const r = await deps.appAuth.poll(url.searchParams.get("nonce")); return sendJson(res, r.ok ? 200 : 400, r);
+      }
+
       if (p.startsWith("/api/")) {
-        const user = validateInitData(req.headers["x-telegram-init-data"], BOT_TOKEN);
-        if (!user) return sendJson(res, 401, { ok: false, error: "Ilovani Telegram ichida, bot orqali oching." });
+        let user = validateInitData(req.headers["x-telegram-init-data"], BOT_TOKEN);
+        // 📱 Android ilova: «Authorization: Bearer <kalit>»
+        const bearer = /^Bearer ([a-f0-9]{64})$/.exec(String(req.headers.authorization || ""));
+        if (!user && bearer && deps.appAuth) user = await deps.appAuth.userFromToken(bearer[1]);
+        if (!user) return sendJson(res, 401, { ok: false, code: "auth", error: bearer ? "Qaytadan kiring." : "Ilovani Telegram ichida, bot orqali oching." });
+        if (bearer && p === "/api/app/logout") return sendJson(res, 200, await deps.appAuth.logout(bearer[1]));
         // 🛠 Texnik ishlar: oddiy foydalanuvchilar uchun ilova yopiq (admin odatdagidek ishlaydi)
         const MT = deps.maintenance;
         if (MT && MT.info().on && user.id !== ADMIN_ID) {
