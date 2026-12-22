@@ -1598,7 +1598,7 @@ function startWebApp(deps) {
       logLine(user, `🖥 Admin (ilova): ${b.on ? "yoqdi" : "o'chirdi"} — ${it.btn}`, null, 0);
       return sendJson(res, 200, { ok: true, on: !!b.on });
     }
-    if (b.all != null) { for (const it of F.items()) if (it.key !== "top3_classic") await F.setOn(it.key, !!b.all); return sendJson(res, 200, { ok: true }); }
+    if (b.all != null) { for (const it of F.items()) if (it.key !== "top3_classic" && it.key !== "ui_v2") await F.setOn(it.key, !!b.all); return sendJson(res, 200, { ok: true }); }
     if (b.refNeed != null || b.refDays != null) { // 🎁 referal: do'stlar soni va VIP kunlari
       if (!F.referral) return sendJson(res, 400, { ok: false, error: "Mavjud emas" });
       const r = await F.referral.setConfig({ need: b.refNeed, days: b.refDays });
@@ -1684,6 +1684,7 @@ function startWebApp(deps) {
       id: Number(a.id), title: a.carDetails, price: digits(a.price), year: a.year, probeg: a.probeg, paint: a.paint, color: a.color,
       transmission: a.transmission, fuel: a.fuel, region: a.region, phone: a.phone, history: a.history, barter: a.barter, nasiya: a.nasiya,
       offer: a.dealer_offer || null, photos: split(a.photoId).slice(0, 10).map(f => fileUrl(f)), hasVideo: !!a.videoId,
+      priceLocked: a.deal_type === "rent" || !!a.nasiya_json, priceUzs: a.price_uzs ? Number(a.price_uzs) : null,
     });
     const P = PROMOS || {};
     sendJson(res, 200, { ok: true,
@@ -1767,6 +1768,78 @@ function startWebApp(deps) {
     if (!["bump", "sold"].includes(body.kind)) return sendJson(res, 400, { ok: false });
     await A.queueDone(body.kind, int(body.id));
     sendJson(res, 200, { ok: true });
+  }
+
+  // ✏️ Admin: kutayotgan e'lon yoki tahrirni tasdiqlashdan oldin tuzatish (sotuvchi noto'g'ri tanlagan bo'lsa)
+  const ADM_EDIT_LABELS = { carDetails: "Mashina", year: "Yili", probeg: "Probeg", paint: "Kraska", color: "Rangi", transmission: "Korobka", fuel: "Yoqilg'i", price: "Narxi", phone: "Telefon", region: "Viloyat", history: "Tarixi", barter: "Barter", nasiya: "Nasiya" };
+  const escH = (t) => String(t == null ? "" : t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  async function handleAdminAdEdit(req, res, user) {
+    if (!needAdmin(res, user)) return;
+    if (deps.flags && deps.flags().adminEdit === false) return sendJson(res, 400, { ok: false, error: "Admin tahriri o'chirilgan (Imkoniyatlar → Tizim)." });
+    const b = (await readJson(req)) || {}, f = b.f || {};
+    const isEdit = b.kind === "edits", isLive = b.kind === "active", id = int(b.id);
+    if (!id) return sendJson(res, 400, { ok: false, error: "ID yo'q." });
+    const [[row]] = isEdit ? await db.execute("SELECT * FROM ad_edits WHERE editId = ?", [id]) : await db.execute("SELECT * FROM ads WHERE id = ?", [id]);
+    if (!row) return sendJson(res, 404, { ok: false, error: "Topilmadi — allaqachon ko'rib chiqilgan bo'lishi mumkin." });
+    if (!isEdit && !isLive && row.status !== "pending") return sendJson(res, 409, { ok: false, error: "Bu e'lon allaqachon ko'rib chiqilgan." });
+    if (isLive && !["active", "pending"].includes(row.status)) return sendJson(res, 409, { ok: false, error: "Faqat faol yoki kutayotgan e'lonni tuzatish mumkin." });
+    const opts = catalog.AD_OPTIONS;
+    const set = {}, err = (m) => sendJson(res, 400, { ok: false, error: m });
+    const has = (k) => Object.prototype.hasOwnProperty.call(f, k);
+    if (has("carDetails")) { const t = sanitizeText(f.carDetails, 80); if (t.length < 2) return err("Mashina nomini yozing."); set.carDetails = t; }
+    if (has("year")) { const y = parseInt(f.year, 10); if (!y || y < 1985 || y > new Date().getFullYear() + 1) return err("Yil noto'g'ri."); set.year = y; }
+    if (has("probeg")) {
+      const raw = String(f.probeg || "").trim();
+      if (/^salon$/i.test(raw)) set.probeg = "Salon";
+      else if (opts.probegs && opts.probegs.includes(raw)) set.probeg = raw;
+      else { const km = parseInt(raw.replace(/\D/g, ""), 10); if (isNaN(km) || km < 0 || km > 3000000) return err("Probegni km da yozing yoki «Salon»."); set.probeg = String(km); }
+    }
+    if (has("paint")) { if (!opts.paints.includes(f.paint)) return err("Kraska holatini tanlang."); set.paint = f.paint; }
+    if (has("color")) { const c = opts.colors.includes(f.color) ? f.color : sanitizeText(f.color, 30); if (!c) return err("Rangini yozing."); set.color = c; }
+    if (has("transmission")) { if (!opts.transmissions.includes(f.transmission)) return err("Korobka turini tanlang."); set.transmission = f.transmission; }
+    if (has("fuel")) { if (!opts.fuels.includes(f.fuel)) return err("Yoqilg'i turini tanlang."); set.fuel = f.fuel; }
+    if (has("region")) { if (!opts.regions.includes(f.region)) return err("Viloyatni tanlang."); set.region = f.region; }
+    if (has("phone")) { const ph = normalizePhone(f.phone); if (!ph) return err("Telefon raqam noto'g'ri."); set.phone = ph; }
+    if (has("price")) {
+      if (row.deal_type === "rent" || row.nasiya_json) return err("Ijara/nasiya e'lonida narxni bu yerdan o'zgartirib bo'lmaydi.");
+      const pr = parseAdPrice(f.price, f.currency === "UZS" ? "UZS" : "USD");
+      if (pr.error) return err(stripHtml(pr.error));
+      set.price = pr.value; set.price_uzs = pr.uzs || null;
+    }
+    for (const k of ["history", "barter", "nasiya"]) if (has(k)) set[k] = sanitizeText(f[k], k === "history" ? 500 : 200) || (k === "history" ? "Ko'rsatilmagan" : "Yo'q");
+    // faqat haqiqatan o'zgarganlari
+    const changed = Object.keys(set).filter((k) => String(set[k] ?? "") !== String(row[k] ?? ""));
+    if (!changed.length) return sendJson(res, 200, { ok: true, changed: 0, text: "O'zgarish yo'q." });
+    if (!isEdit && changed.includes("carDetails") && catalog.matchCarDetails) {
+      const m = catalog.matchCarDetails(set.carDetails) || {};
+      set.brand_id = m.brandId || null; set.model_id = m.modelId || null; changed.push("brand_id", "model_id");
+    }
+    if (changed.includes("price") && !changed.includes("price_uzs")) changed.push("price_uzs");
+    const cols = [...new Set(changed)];
+    await db.execute(`UPDATE ${isEdit ? "ad_edits" : "ads"} SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE ${isEdit ? "editId" : "id"} = ?`, [...cols.map((c) => set[c] ?? null), id]);
+    const shown = cols.filter((c) => ADM_EDIT_LABELS[c]);
+    logLine(user, `✏️ Admin (ilova): ${isEdit ? "tahrir #" + id : "e'lon #" + id} tuzatildi — ${shown.map((c) => ADM_EDIT_LABELS[c]).join(", ")}`, null, 0);
+    // Kanalda turgan e'lon: postni (rasm + matn) qayta chizamiz
+    let postNote = "";
+    if (!isEdit && row.status === "active" && deps.adminRefreshPost) {
+      const pr = await deps.adminRefreshPost(id).catch((e) => ({ ok: false, error: e.message }));
+      postNote = pr.skipped ? "" : pr.ok ? (pr.textOnly ? " · kanal matni yangilandi (rasm emas)" : " · kanal posti yangilandi") : " · ⚠️ kanal posti yangilanmadi: " + String(pr.error || "").slice(0, 80);
+    }
+    if (b.notify && row.userId) {
+      const val = (c, v) => (c === "price" ? (digits(v) ? Number(digits(v)).toLocaleString("ru-RU").replace(/,/g, " ") + " $" : v) : v);
+      const lines = shown.map((c) => `• ${ADM_EDIT_LABELS[c]}: <s>${escH(val(c, row[c]))}</s> → <b>${escH(val(c, set[c]))}</b>`).join("\n");
+      bot.api.sendMessage(row.userId, `✏️ <b>Admin e'loningizdagi ma'lumotni tuzatdi</b>${row.carDetails ? " (" + escH(row.carDetails) + ")" : ""}:\n\n${lines}\n\n<i>Xato deb o'ylasangiz, adminga yozing.</i>`, { parse_mode: "HTML" }).catch(() => {});
+    }
+    sendJson(res, 200, { ok: true, changed: shown.length, text: `✅ ${shown.length} ta maydon tuzatildi${postNote}` });
+  }
+  // Bitta e'lon (admin tuzatish oynasi uchun)
+  async function handleAdminAdGet(req, res, user, id) {
+    if (!needAdmin(res, user)) return;
+    const [[a]] = await db.execute("SELECT * FROM ads WHERE id = ?", [id]);
+    if (!a) return sendJson(res, 404, { ok: false, error: "E'lon topilmadi." });
+    sendJson(res, 200, { ok: true, ad: { id: Number(a.id), status: a.status, title: a.carDetails, price: digits(a.price), year: a.year, probeg: a.probeg, paint: a.paint, color: a.color,
+      transmission: a.transmission, fuel: a.fuel, region: a.region, phone: a.phone, history: a.history, barter: a.barter, nasiya: a.nasiya,
+      priceLocked: a.deal_type === "rent" || !!a.nasiya_json, priceUzs: a.price_uzs ? Number(a.price_uzs) : null } });
   }
 
   async function handleAdminUsers(req, res, user, url) {
@@ -2052,6 +2125,8 @@ function startWebApp(deps) {
     ["POST", /^\/api\/admin\/cancel$/, (q, s, u) => handleAdminCancel(q, s, u)],
     ["POST", /^\/api\/admin\/reject$/, (q, s, u) => handleAdminReject(q, s, u)],
     ["POST", /^\/api\/admin\/dismiss$/, (q, s, u) => handleAdminDismiss(q, s, u)],
+    ["POST", /^\/api\/admin\/ad-edit$/, (q, s, u) => handleAdminAdEdit(q, s, u)],
+    ["GET", /^\/api\/admin\/ad\/(\d+)$/, (q, s, u, m) => handleAdminAdGet(q, s, u, int(m[1]))],
     ["GET", /^\/api\/admin\/users$/, (q, s, u, m, url) => handleAdminUsers(q, s, u, url)],
     ["GET", /^\/api\/admin\/users\/(\d+)$/, (q, s, u, m) => handleAdminUser(q, s, u, int(m[1]))],
     ["POST", /^\/api\/admin\/broadcast$/, (q, s, u) => handleAdminBroadcast(q, s, u)],

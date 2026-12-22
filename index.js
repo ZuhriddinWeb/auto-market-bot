@@ -474,7 +474,7 @@ async function loadBotSettings() {
 }
 // Avto-xabar yoqilganmi? (sukut bo'yicha — yoqilgan, ya'ni avvalgidek ishlaydi)
 // Sukut bo'yicha O'CHIQ turadiganlari (admin o'zi yoqmaguncha): kanal postidagi qo'shimcha tugmalar
-const AUTO_DEFAULT_OFF = new Set(["rent_digest", "share_btn", "btn_admin", "views_nudge", "top3_classic", ...require("./kanal").FEATURES.filter((f) => f.key !== "adm_warn").map((f) => f.key)]);
+const AUTO_DEFAULT_OFF = new Set(["ui_v2", "rent_digest", "share_btn", "btn_admin", "views_nudge", "top3_classic", ...require("./kanal").FEATURES.filter((f) => f.key !== "adm_warn").map((f) => f.key)]);
 function isAutoOn(key) {
   const v = botSettings.get(`auto:${key}`);
   if (v === undefined) return !AUTO_DEFAULT_OFF.has(key);
@@ -3212,6 +3212,8 @@ AUTO_POSTS.push({ key: "svc_cartype", group: "xizmat", btn: "Narx — mashina tu
 AUTO_POSTS.push({ key: "svc_home_row", group: "xizmat", btn: "A · Bosh oyna: xizmatlar qatori", title: "🧽 Bozor sahifasida «Avto xizmatlar · Asaka» ikonkalar qatori (moyka, servis, 🆘 evakuator…) — foydalanuvchi hududi bo'yicha", when: "Bosh oynada doim" });
 AUTO_POSTS.push({ key: "svc_home_feed", group: "xizmat", btn: "C · E'lonlar orasida xizmat kartasi", title: "🔍 E'lonlar orasida «Mashina olishdan oldin tekshirtiring» kartasi va e'lon sahifasida «Bu mashina uchun xizmatlar»", when: "Bozor va e'lon sahifasida" });
 AUTO_POSTS.push({ key: "svc_home_banner", group: "xizmat", btn: "B · Bosh oyna: banner", title: "📣 Bosh oynada «Asakada N ta avto xizmat» banneri (yopsa — 3 kun chiqmaydi). Muddati: ilova → Admin → Avto xizmatlar", when: "Bosh oynada, belgilangan muddatgacha" });
+AUTO_POSTS.push({ key: "ui_v2", group: "tizim", btn: "Yangi dizayn (ilova)", title: "🖌 Mini App yangi ko'rinishda: ko'k sarlavha, yangi kartalar va pastki menyu. O'chirilsa — klassik (hozirgi) dizayn", when: "ilova ochilganda" });
+AUTO_POSTS.push({ key: "admin_ad_edit", group: "tizim", btn: "Admin e'lonni tuzatishi", title: "✏️ Admin e'lon ma'lumotini o'zi tuzatadi (yil, probeg, kraska, rang, narx, viloyat…): Moderatsiyada kutayotganlarini tasdiqlashdan oldin, kanaldagilarini e'lon sahifasidan (kanal posti ham yangilanadi). Xohlasa sotuvchiga nima o'zgargani yuboriladi", when: "Moderatsiya va e'lon sahifasi" });
 AUTO_POSTS.push({ key: "app_push", group: "tizim", btn: "Android ilova: push", title: "🔔 Bot yuboradigan shaxsiy xabarlar (e'lon tasdiqlandi, narx tushdi, bron…) Android ilovaga push bo'lib ham boradi. Kerak: Railway'da FCM_SERVICE_ACCOUNT", when: "Foydalanuvchi 2 daqiqa ichida botda bo'lmasa" });
 AUTO_POSTS.push({ key: "dealer_cabinet", group: "sotuvchi", btn: "Avtosalon kabineti", title: "🏢 Avtosalonlar uchun kabinet: 30 kunlik statistika, har e'lon bo'yicha ko'rish/qo'ng'iroq, ko'p e'lonni birdaniga boshqarish", when: "ilovada, avtosalonlar uchun" });
 AUTO_POSTS.push({ key: "referral", group: "tizim", btn: "Do'st taklif qilish → bepul VIP", title: "🎁 N ta do'st (kanal + botga obuna) taklif qilsa — e'longa bepul VIP. Son va kunlar: /referal yoki admin panel", when: "doimiy" });
@@ -3661,7 +3663,7 @@ bot.callbackQuery(/^ap_t:(\w+)$/, async (ctx) => {
 bot.callbackQuery(/^ap_all:([01])$/, async (ctx) => {
   if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {});
   const on = ctx.match[1] === "1";
-  try { for (const p of AUTO_POSTS) if (p.key !== "top3_classic") await setAutoOn(p.key, on); }
+  try { for (const p of AUTO_POSTS) if (p.key !== "top3_classic" && p.key !== "ui_v2") await setAutoOn(p.key, on); } // 🖌 dizayn tanlovi «hammasi» bilan almashmaydi
   catch (e) { return ctx.answerCallbackQuery({ text: "Saqlab bo'lmadi, qayta urinib ko'ring.", show_alert: true }).catch(() => {}); }
   await ctx.answerCallbackQuery({ text: on ? "✅ Hammasi yoqildi" : "⛔️ Hammasi o'chirildi" }).catch(() => {});
   await showAutoPosts(ctx);
@@ -9621,7 +9623,17 @@ dbReady.finally(async () => {
       // Bot ham, Mini App ham aynan shu funksiyalarni chaqiradi:
       checkCanPostAd, submitNewAdToAdmin, sanitizeText, normalizePhone, parseAdPrice, currency: CUR, catsOn: () => catsOn(),
       referral, quickSell, services, svcBook, appAuth, push, RENT, rentSvc, NAS, nasOn: () => nasOn(),
-      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), svcCab: isAutoOn("services_dir") && isAutoOn("svc_cabinet"), svcBook: isAutoOn("services_dir") && isAutoOn("svc_booking"), svcCarType: isAutoOn("services_dir") && isAutoOn("svc_cartype"), svcRow: isAutoOn("services_dir") && isAutoOn("svc_home_row"), svcFeed: isAutoOn("services_dir") && isAutoOn("svc_home_feed"), svcBanner: isAutoOn("services_dir") && isAutoOn("svc_home_banner") && !(Number(botSettings.get("svc:banner_until")) > 0 && Number(botSettings.get("svc:banner_until")) < Date.now()), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row"), rentHidePhone: isAutoOn("rent_hide_phone"), district: isAutoOn("district") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"), rentHidePhone: () => isAutoOn("rent_hide_phone"),
+      // ✏️ admin joylangan e'lonni tuzatganda kanal postini qayta chizish
+      adminRefreshPost: async (id) => {
+        const [[ad]] = await db.execute("SELECT * FROM ads WHERE id = ?", [id]);
+        if (!ad || ad.status !== "active" || !ad.channelMsgId) return { ok: true, skipped: true };
+        try { await updateChannelPost(ad, { media: true }); return { ok: true }; }
+        catch (e) {
+          try { await updateChannelPost(ad, { media: false }); return { ok: true, textOnly: true }; }
+          catch (e2) { return { ok: false, error: e2.description || e2.message }; }
+        }
+      },
+      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), svcCab: isAutoOn("services_dir") && isAutoOn("svc_cabinet"), svcBook: isAutoOn("services_dir") && isAutoOn("svc_booking"), svcCarType: isAutoOn("services_dir") && isAutoOn("svc_cartype"), svcRow: isAutoOn("services_dir") && isAutoOn("svc_home_row"), svcFeed: isAutoOn("services_dir") && isAutoOn("svc_home_feed"), svcBanner: isAutoOn("services_dir") && isAutoOn("svc_home_banner") && !(Number(botSettings.get("svc:banner_until")) > 0 && Number(botSettings.get("svc:banner_until")) < Date.now()), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row"), rentHidePhone: isAutoOn("rent_hide_phone"), district: isAutoOn("district"), adminEdit: isAutoOn("admin_ad_edit"), uiV2: isAutoOn("ui_v2") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"), rentHidePhone: () => isAutoOn("rent_hide_phone"),
       requestSoldToAdmin, changeAdPrice, submitAdEditToAdmin, submitVipRequest, useFreeUp,
       estimateCarPrice, market, submitDealerApplication, getSalonAdStatus, submitSalonAd, getReferralInfo, SALON_LIMITS, SALON_MEDIA_TIP, DIST,
       logUserAction, getAdVotes,

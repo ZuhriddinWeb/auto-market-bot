@@ -21,12 +21,26 @@
   var tabbar = document.getElementById("tabbar");
 
   // Mavzu: o'zimizning ranglar (yorug' / qorong'i — Telegramdagi tanlovga qarab)
+  // 🎨 Dizayn: «v1» — klassik, «v2» — yangi (admin: Mavzu). Oxirgi tanlov eslab qolinadi — ochilishda «sakramasin»
+  var uiMode = "v1";
+  try { uiMode = localStorage.getItem("ab_ui") === "v2" ? "v2" : "v1"; } catch (e) {}
+  document.documentElement.setAttribute("data-ui", uiMode);
+  var headerBlue = false; // v2: bosh sahifaning ko'k tepasi
+  function setUi(mode) {
+    uiMode = mode === "v2" ? "v2" : "v1";
+    document.documentElement.setAttribute("data-ui", uiMode);
+    try { localStorage.setItem("ab_ui", uiMode); } catch (e) {}
+    applyTheme();
+  }
+  function setHeaderBlue(on) { on = !!on && uiMode === "v2"; if (on === headerBlue) return; headerBlue = on; applyTheme(); }
   function applyTheme() {
     var dark = tg && tg.colorScheme ? tg.colorScheme === "dark" : !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
     document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
     if (!tg) return;
-    var bg = dark ? "#0b1119" : "#edf0f4", surface = dark ? "#151d29" : "#ffffff";
-    try { tg.setHeaderColor(bg); } catch (e) { try { tg.setHeaderColor("secondary_bg_color"); } catch (e2) {} }
+    var v2 = uiMode === "v2";
+    var bg = v2 ? (dark ? "#0a111c" : "#f3f5f9") : dark ? "#0b1119" : "#edf0f4", surface = dark ? (v2 ? "#141c2a" : "#151d29") : "#ffffff";
+    var head = v2 && headerBlue ? (dark ? "#0b2350" : "#0f3577") : bg;
+    try { tg.setHeaderColor(head); } catch (e) { try { tg.setHeaderColor("secondary_bg_color"); } catch (e2) {} }
     try { tg.setBackgroundColor(bg); } catch (e) {}
     try { if (tg.setBottomBarColor) tg.setBottomBarColor(surface); } catch (e) {}
   }
@@ -1265,7 +1279,7 @@
       var tiles = [["calendar", "Yili", ad.year], (ad.category === "special" ? ["gauge", "Ishlagan", ad.hours != null ? fmtNum(ad.hours) + " moto-soat" : "—"] : ["gauge", "Probeg", fmtKm(ad.probeg)]), ["gear", "Korobka", ad.trans], ["fuel", "Yoqilg'i", ad.fuel ? String(ad.fuel).replace(/\s*\+\s*/g, " + ") : ""]]
         .concat(ad.category === "truck" && ad.capacity ? [["gauge", "Yuk ko'tarish", String(ad.capacity).replace(".", ",") + " t"]] : [])
         .filter(function (t) { return t[2]; });
-      app.appendChild(h("div", { class: "spec-row" }, tiles.map(function (t) { return h("div", { class: "sp" }, [h("span", { class: "k", text: t[1] }), h("b", { class: "v", text: t[2] })]); })));
+      app.appendChild(h("div", { class: "spec-row" }, tiles.map(function (t) { return h("div", { class: "sp" }, [h("span", { class: "sp-ic", "aria-hidden": "true" }, [icon(t[0])]), h("span", { class: "k", text: t[1] }), h("b", { class: "v", text: t[2] })]); })));
       // Sotuvchi
       if (ad.status === "active") {
         var sname = ad.dealer || "Xususiy sotuvchi";
@@ -1310,6 +1324,9 @@
       if (ad.status === "active" && !ad.isOwner && !ad.rent && flag("services") && flag("svcFeed")) app.appendChild(svcAdBlock(ad)); // 🛠 Bu mashina uchun
       var links = [];
       if (ad.isOwner && ad.status !== "sold") links.push(listItem({ icon: "edit", color: "#1667d9", title: "E'lonni boshqarish", sub: ad.rent ? "Bo'sh / band, tahrir, VIP" : "Sotildi, narx, tahrir, VIP", onclick: function () { go("/my/ad/" + ad.id); } }));
+      if (me && me.isAdmin && flag("adminEdit") && (ad.status === "active" || ad.status === "pending")) links.push(listItem({ icon: "edit", color: "#ff9500", title: "✏️ Admin: ma'lumotni tuzatish", sub: "Yil, probeg, rang, narx… kanal posti ham yangilanadi", onclick: function () {
+        api("/api/admin/ad/" + ad.id).then(function (x) { if (!x.ok) return toast(x.error || "Xato"); adminEditSheet(x.ad, "active", function () { render(); }); });
+      } }));
       if (ad.channelUrl) links.push(listItem({ icon: "send", color: "#2aabee", title: ad.hasVideo ? "Kanalda ko'rish (video bilan)" : "Kanalda ko'rish", sub: "Post, izohlar va baholar", onclick: function () { logEvent("channel", { adId: ad.id }); openLink(ad.channelUrl); } }));
       if (links.length) { app.appendChild(h("div", { class: "list", style: "margin-top:16px" }, links)); }
 
@@ -2316,7 +2333,16 @@
   }
   function screenMy(m, query) {
     var tab = query.get("tab") || "ads";
-    app.appendChild(h("h1", { class: "page", text: "Mening" }));
+    var myHero = null; // 🖌 v2: ko'k profil kartasi (ism + e'lonlar soni)
+    if (uiMode === "v2") {
+      var nm = (me && me.user && (me.user.first_name || me.user.username)) || "Profil";
+      var ini = String(nm).replace(/[^A-Za-zА-Яа-яЁёʻ'0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w.charAt(0); }).join("").toUpperCase() || "👤";
+      myHero = { a: h("b", { text: "—" }), v: h("b", { text: "—" }), c: h("b", { text: "—" }) };
+      app.appendChild(h("div", { class: "my-hero" }, [
+        h("div", { class: "mh-top" }, [h("span", { class: "mh-av", text: ini }), h("div", { class: "mh-who" }, [h("b", { text: nm }), h("small", { text: me && me.user && me.user.username ? "@" + me.user.username : "Telegram orqali" })])]),
+        h("div", { class: "mh-stats" }, [h("div", null, [myHero.a, h("small", { text: "Faol e'lon" })]), h("div", null, [myHero.v, h("small", { text: "Ko'rishlar" })]), h("div", null, [myHero.c, h("small", { text: "Qo'ng'iroq" })])]),
+      ]));
+    } else app.appendChild(h("h1", { class: "page", text: "Mening" }));
     var seg = h("div", { class: "seg", role: "tablist" }, [["ads", "E'lonlarim"], ["fav", "Saqlangan"], ["alerts", "Obunalar"]].map(function (t) {
       return h("button", { type: "button", role: "tab", "aria-selected": t[0] === tab ? "true" : "false", text: t[1], onclick: function () { replaceTo("/my?tab=" + t[0]); } });
     }));
@@ -2329,6 +2355,11 @@
       api("/api/my/ads").then(function (r) {
         body.innerHTML = "";
         if (!r.ok) return body.appendChild(emptyState("Yuklab bo'lmadi", r.error || ""));
+        if (myHero) {
+          var sum = function (k) { return r.items.reduce(function (a, it) { return a + (it.stats && Number(it.stats[k]) || 0); }, 0); };
+          myHero.a.textContent = fmtNum(r.items.filter(function (it) { return it.status === "active"; }).length) || "0";
+          myHero.v.textContent = fmtNum(sum("views")) || "0"; myHero.c.textContent = fmtNum(sum("contacts")) || "0";
+        }
         if (r.freeUps > 0) body.appendChild(h("div", { class: "notice" }, [h("span", { text: "🚀" }), h("div", null, [h("b", { text: r.freeUps + " ta bepul UP bonusingiz bor" }), h("span", { class: "s", text: "Faol e'lonni oching va «Bepul UP» ni bosing — e'lon kanalda yangi qatorga chiqadi." })])]));
         if (!r.items.length) return body.appendChild(emptyState("Hali e'loningiz yo'q", "Mashinangizni bepul joylang — minglab xaridor kutmoqda.", "E'lon berish", function () { go("/new"); }, "car"));
         body.appendChild(h("button", { type: "button", class: "btn new-ad", onclick: function () { go("/new"); } }, [icon("plus"), "Yangi e'lon berish"]));
@@ -4738,6 +4769,7 @@
       var quick = [h("div", { class: "ap-tg" }, [h("span", { text: "🛠 Texnik ishlar" }), apSwitch(mt.on, "Texnik ishlar", function (on, cb) { cb.checked = !on; toggleMaintenance(mt); })])];
       d.quick.forEach(function (q) { quick.push(h("div", { class: "ap-tg" }, [h("span", { text: q.title }), apSwitch(q.on, q.title, function (on, cb) { setFeature(q.key, on, cb, q.title); })])); });
       quick.push(h("button", { type: "button", class: "ap-tg link", onclick: function () { replaceTo("/admin/features"); } }, [h("span", { text: "🎨 Post ko'rinishi" }), h("b", { text: d.postLookName ? d.postLookName.replace(/🖼 |📝 /g, "") : (d.postStyle != null && STYLE_NAMES[d.postStyle]) || "—" })]));
+      quick.push(h("button", { type: "button", class: "ap-tg link", onclick: function () { uiThemeSheet(draw); } }, [h("span", { text: "🖌 Ilova dizayni" }), h("b", { text: uiMode === "v2" ? "Yangi" : "Klassik" })]));
       grid.appendChild(apCard("Tez sozlamalar", "gear", { t: "Hammasi", go: function () { replaceTo("/admin/features"); } }, quick));
       // 🕒 So'nggi harakatlar
       var feed = d.feed.length ? d.feed.map(function (f) {
@@ -4754,6 +4786,33 @@
     if (adminSum && dash) draw();
     load();
     return function () { alive = false; };
+  }
+  // 🖌 Mini App dizayni: Klassik (hozirgi) ↔ Yangi. Hamma foydalanuvchilarda keyingi ochilishda almashadi
+  function uiThemeSheet(after) {
+    function prev(v2) {
+      return h("div", { class: "uit-prev" + (v2 ? " v2" : "") }, [
+        h("i", { class: "uit-top" }, [h("i", { class: "uit-logo" }), h("i", { class: "uit-search" })]),
+        h("i", { class: "uit-grid" }, [h("i"), h("i"), h("i"), h("i")]),
+        h("i", { class: "uit-bar" }, [h("i"), h("i"), h("i", { class: "fab" }), h("i"), h("i")]),
+      ]);
+    }
+    function opt(mode, title, sub) {
+      var on = uiMode === mode;
+      return h("button", { type: "button", class: "uit-opt" + (on ? " on" : ""), "aria-pressed": on ? "true" : "false", onclick: function () {
+        if (on) return closeSheet();
+        api("/api/admin/features", { json: { key: "ui_v2", on: mode === "v2" } }).then(function (r) {
+          if (!r || !r.ok) return toast((r && r.error) || "Saqlab bo'lmadi");
+          if (catalog && catalog.flags) catalog.flags.uiV2 = mode === "v2";
+          setUi(mode); haptic("success"); closeSheet();
+          toast(mode === "v2" ? "🖌 Yangi dizayn yoqildi" : "🖌 Klassik dizaynga qaytildi");
+          render(); // sahifa yangi dizaynda qayta chiziladi (Telegram sarlavhasi rangi ham)
+        });
+      } }, [prev(mode === "v2"), h("b", { text: title }), h("small", { text: sub }), h("span", { class: "uit-check", text: on ? "✓ Tanlangan" : "Tanlash" })]);
+    }
+    openSheet("🖌 Ilova dizayni", [
+      h("div", { class: "uit-row" }, [opt("v1", "Klassik", "Hozirgi ko'rinish"), opt("v2", "Yangi", "Ko'k sarlavha, yangi kartalar")]),
+      h("p", { class: "help", style: "margin:12px 2px 0", text: "Tanlov barcha foydalanuvchilarga qo'llanadi (ilovani keyingi ochishda). Istalgan payt shu yerdan qaytarasiz. Imkoniyatlar → ⚙️ Tizim → «Yangi dizayn» bilan ham bir xil." }),
+    ]);
   }
   var STYLE_NAMES = { "0": "Hozirgidek", "1": "Kartochka", "2": "Yangi matn", "3": "Jadval (ramkali)", "4": "Jadval (yengil)" };
 
@@ -5007,6 +5066,61 @@
     return kv([["Narx", a.price ? fmtNum(a.price) + " $" : ""], ["Yili", a.year], ["Probeg", fmtKm(a.probeg)], ["Kraska", a.paint], ["Rang", a.color], ["Korobka", a.transmission], ["Yoqilg'i", a.fuel], ["Hudud", a.region], ["Telefon", a.phone ? fmtPhone(a.phone) : ""],
       ["Tarixi", a.history && a.history !== "Ko'rsatilmagan" ? a.history : ""], ["Barter", a.barter && a.barter !== "Yo'q" ? a.barter : ""], ["Nasiya", a.nasiya && a.nasiya !== "Yo'q" ? a.nasiya : ""]]);
   }
+  // ✏️ Admin: kutayotgan e'lonni tasdiqlashdan oldin tuzatish
+  function adminEditSheet(it, isEdit, done) {
+    var kind = isEdit === "active" ? "active" : isEdit ? "edits" : "ads"; isEdit = kind === "edits";
+    var O = (catalog && catalog.options) || {};
+    var init = {}, inputs = {};
+    function opt(list, v) {
+      var arr = (list || []).slice(); if (v && arr.indexOf(v) < 0) arr.unshift(v);
+      return arr.map(function (x) { var o = h("option", { value: x, text: x }); if (x === v) o.selected = true; return o; });
+    }
+    function row(label, el) { return h("label", { class: "ae-f" }, [h("span", { text: label }), el]); }
+    function inp(key, val, attrs) { init[key] = val == null ? "" : String(val); var el = h("input", Object.assign({ class: "input", value: init[key] }, attrs || {})); inputs[key] = el; return el; }
+    function sel(key, list, val) { init[key] = val == null ? "" : String(val); var el = h("select", { class: "input" }, opt(list, init[key])); inputs[key] = el; return el; }
+    var colorList = h("datalist", { id: "ae-colors" }, (O.colors || []).map(function (c) { return h("option", { value: c }); }));
+    var cur = it.priceUzs ? "UZS" : "USD";
+    var curSel = h("select", { class: "input ae-cur", "aria-label": "Valyuta" }, [h("option", { value: "USD", text: "$" }), h("option", { value: "UZS", text: "so'm" })]);
+    curSel.value = cur;
+    var priceEl = inp("price", it.priceUzs || it.price, { inputmode: "numeric", disabled: !!it.priceLocked });
+    var notify = h("input", { type: "checkbox", checked: true });
+    var helpP = h("p", { class: "help", text: "Faqat o'zgartirgan maydonlaringiz saqlanadi. Keyin «Qabul qilish»ni bossangiz, kanalga tuzatilgan holda chiqadi." });
+    var btn = h("button", { type: "button", class: "btn", text: "💾 Saqlash", onclick: save });
+    var form = [
+      row("Mashina (marka va model)", inp("carDetails", it.title)),
+      h("div", { class: "ae-row" }, [row("Yili", inp("year", it.year, { inputmode: "numeric", maxlength: 4 })), row("Probeg (km yoki «Salon»)", inp("probeg", it.probeg))]),
+      h("div", { class: "ae-row" }, [row("Kraska", sel("paint", O.paints, it.paint)), row("Rangi", inp("color", it.color, { list: "ae-colors" }))]),
+      h("div", { class: "ae-row" }, [row("Korobka", sel("transmission", O.transmissions, it.transmission)), row("Yoqilg'i", sel("fuel", O.fuels, it.fuel))]),
+      h("div", { class: "ae-row" }, [row(it.priceLocked ? "Narxi (ijara/nasiya — o'zgarmaydi)" : "Narxi", priceEl), row("Valyuta", curSel)]),
+      h("div", { class: "ae-row" }, [row("Viloyat", sel("region", O.regions, it.region)), row("Telefon", inp("phone", it.phone, { inputmode: "tel" }))]),
+      row("Tarixi", inp("history", it.history)),
+      h("div", { class: "ae-row" }, [row("Barter", inp("barter", it.barter)), row("Nasiya", inp("nasiya", it.nasiya))]),
+      colorList,
+      h("label", { class: "ae-chk" }, [notify, h("span", { text: "Sotuvchiga nima o'zgarganini yuborish" })]),
+      helpP,
+      h("div", { class: "actions" }, [btn]),
+    ];
+    curSel.disabled = !!it.priceLocked;
+    function save() {
+      var f = {}, n = 0;
+      Object.keys(inputs).forEach(function (k) {
+        var v = String(inputs[k].value || "").trim();
+        if (v !== init[k]) { f[k] = v; n++; }
+      });
+      if (curSel.value !== cur && !it.priceLocked) { f.price = String(inputs.price.value || "").trim(); if (!("price" in f)) n++; }
+      if ("price" in f) f.currency = curSel.value;
+      if (it.priceLocked) delete f.price;
+      if (!Object.keys(f).length) { toast("Hech narsa o'zgarmadi"); return; }
+      btn.disabled = true; btn.classList.add("busy");
+      api("/api/admin/ad-edit", { json: { kind: kind, id: isEdit ? it.editId : it.id, f: f, notify: notify.checked } }).then(function (r) {
+        btn.disabled = false; btn.classList.remove("busy");
+        if (!r.ok) { toast(r.error || "Xato"); return; }
+        closeSheet(); haptic("success"); toast(r.text || "Saqlandi"); if (done) done();
+      });
+    }
+    openSheet(isEdit ? "Tahrirni tuzatish · e'lon #" + it.oldAdId : "E'lonni tuzatish · #" + it.id, form);
+    if (kind === "active" && it.status === "active") helpP.textContent = "Faqat o'zgartirgan maydonlaringiz saqlanadi. Kanaldagi post (rasm va matn) ham darhol yangilanadi.";
+  }
   function rejectSheet(id, isEdit, done) {
     var reasons = ["Rasmlar sifatsiz yoki xiralashgan", "Narx noto'g'ri (masalan, so'mda yozilgan)", "Ma'lumotlar to'liq emas yoki xato", "Bu mashina allaqachon sotilgan", "Takroriy e'lon"];
     var ta = h("textarea", { class: "input", rows: 3, placeholder: "Yoki sababni o'zingiz yozing...", "aria-label": "Rad etish sababi" });
@@ -5074,6 +5188,7 @@
       var el;
       if (kind === "ads" || kind === "edits") {
         var isEdit = kind === "edits";
+        var canEdit = !(catalog && catalog.flags && catalog.flags.adminEdit === false);
         el = h("article", { class: "a-card" }, [
           gallery(it.photos),
           h("div", { class: "a-body" }, [
@@ -5089,10 +5204,12 @@
           h("div", { class: "a-actions" }, isEdit ? [
             actBtn("✅ Tasdiqlash", "", function () { runAction("approve_edit:" + it.editId, this, function () { removeItem("edits", function (x) { return x.editId === it.editId; }); }); }),
             actBtn("❌ Rad etish", "danger secondary", function () { rejectSheet(it.editId, true, function () { removeItem("edits", function (x) { return x.editId === it.editId; }); }); }),
+            canEdit ? actBtn("✏️ Tuzatish", "secondary", function () { adminEditSheet(it, true, load); }) : null,
           ] : [
             actBtn("✅ Qabul qilish", "", function () { runAction("approve:" + it.id, this, function () { removeItem("ads", function (x) { return x.id === it.id; }); }); }),
             actBtn("🔥 Qaynoq narxda", "secondary", function () { runAction("approve_hot:" + it.id, this, function () { removeItem("ads", function (x) { return x.id === it.id; }); }); }),
             actBtn("❌ Rad etish", "danger secondary", function () { rejectSheet(it.id, false, function () { removeItem("ads", function (x) { return x.id === it.id; }); }); }),
+            canEdit ? actBtn("✏️ Tuzatish", "secondary", function () { adminEditSheet(it, false, load); }) : null,
           ]),
         ]);
       } else if (kind === "bumps" || kind === "sold") {
@@ -5668,6 +5785,7 @@
     document.body.classList.toggle("admin-mode", !!isAdminPage);
     if (isAdminPage) adminChrome(path, query).forEach(function (el) { app.appendChild(el); });
     if (route[1] !== screenMarket) window.scrollTo(0, 0);
+    setHeaderBlue(route[1] === screenMarket || route[1] === screenMy || !!isAdminPage);
     cleanup = route[1](match, query) || null;
   }
 
@@ -5771,6 +5889,7 @@
       if (m && m.ok === false && m.maintenance === true) { showMaintenance(m); return; }
       if (!c.ok || !m.ok) { gate("Ma'lumotni yuklab bo'lmadi", (m && m.error) || (c && c.error) || "Qayta urinib ko'ring.", [h("button", { type: "button", class: "btn", text: "Qayta urinish", onclick: boot })]); return; }
       catalog = c; me = m;
+      setUi(c.flags && c.flags.uiV2 ? "v2" : "v1");
       if (!m.subscribed) {
         gate("Avval kanalga obuna bo'ling", "Botdan foydalanish uchun Avto Bozor kanaliga obuna bo'ling — barcha e'lonlar shu yerda chiqadi.", [
           h("button", { type: "button", class: "btn", text: "Kanalga obuna bo'lish", onclick: function () { openLink(m.channelUrl); } }),
