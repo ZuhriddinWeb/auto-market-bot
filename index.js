@@ -474,7 +474,7 @@ async function loadBotSettings() {
 }
 // Avto-xabar yoqilganmi? (sukut bo'yicha — yoqilgan, ya'ni avvalgidek ishlaydi)
 // Sukut bo'yicha O'CHIQ turadiganlari (admin o'zi yoqmaguncha): kanal postidagi qo'shimcha tugmalar
-const AUTO_DEFAULT_OFF = new Set(["ui_v2", "rent_digest", "share_btn", "btn_admin", "views_nudge", "top3_classic", ...require("./kanal").FEATURES.filter((f) => f.key !== "adm_warn").map((f) => f.key)]);
+const AUTO_DEFAULT_OFF = new Set(["wanted", "wanted_digest", "ui_v2", "rent_digest", "share_btn", "btn_admin", "views_nudge", "top3_classic", ...require("./kanal").FEATURES.filter((f) => f.key !== "adm_warn").map((f) => f.key)]);
 function isAutoOn(key) {
   const v = botSettings.get(`auto:${key}`);
   if (v === undefined) return !AUTO_DEFAULT_OFF.has(key);
@@ -3067,11 +3067,12 @@ const AUTO_GROUPS = [
   ["yangi", "🆕 <b>Kanal — yangi postlar</b>"],
   ["tizim", "⚙️ <b>Kanal tizimi va moderatsiya</b>"],
   ["xizmat", "🛠 <b>Avto xizmatlar</b>"],
+  ["sorov", "🔎 <b>So'rov e'lonlari (Ijaraga olaman)</b>"],
 ];
 // Bot xabari 4096 belgidan oshmasligi uchun bo'limlar sahifalarga bo'lingan
 // Har sahifa Telegram'ning 4096 belgilik chegarasiga sig'ishi kerak — imkoniyat ko'paysa, yangi sahifa qo'shiladi
-const AUTO_PAGES = [["kanal", "voqea"], ["post", "sotuvchi"], ["yangi"], ["tizim"], ["xizmat"]];
-const AUTO_PAGE_NAMES = ["📢 Kanal", "📝 Post", "🆕 Yangi", "⚙️ Tizim", "🛠 Xizmat"];
+const AUTO_PAGES = [["kanal", "voqea"], ["post", "sotuvchi"], ["yangi"], ["tizim"], ["xizmat"], ["sorov"]];
+const AUTO_PAGE_NAMES = ["📢 Kanal", "📝 Post", "🆕 Yangi", "⚙️ Tizim", "🛠 Xizmat", "🔎 So'rov"];
 let autoPage = 0;
 function autoPostsView() {
   let text = "⏰ <b>AVTO-XABARLAR</b>\n\nBot o'zi yuboradigan xabarlar. Tugmani bossangiz — yoqiladi yoki o'chadi. " +
@@ -3197,6 +3198,8 @@ AUTO_POSTS.push({ key: "quick_sell", group: "sotuvchi", btn: "⚡ Tez sotish (sa
 const services = require("./services").createServices({ db, bot, ADMIN_ID, InlineKeyboard, isAutoOn, refreshPost: (ad) => refreshChannelCaption(ad),
   getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v), payCard: () => payCard(), payCardName: () => payCardName(), DIST, book: () => svcBook, appLink: (p) => miniAppLink(p) });
 // 📅 Xizmatlar: tanlash → jami summa → bron / so'rov (svcbook.js)
+const wanted = require("./wanted").createWanted({ db, bot, ADMIN_ID, InlineKeyboard, InputFile, isAutoOn, CHANNEL_ID, sharp, getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v),
+  appLink: (p) => miniAppLink(p), inviteLink: () => inviteLink(), hashTag, phoneFmt, regions: () => catalog.AD_OPTIONS.regions }); // 🔎 «Ijaraga olaman»
 const svcBook = require("./svcbook").createSvcBook({ db, bot, ADMIN_ID, InlineKeyboard, isAutoOn, services, appLink: (p) => miniAppLink(p) });
 // 📱 Android ilova: «Telegram orqali kirish» (appauth.js) — bitta baza, bitta API
 const appAuth = require("./appauth").createAppAuth({ db, bot, InlineKeyboard, botUsername: () => BOT_LINK_USERNAME });
@@ -3212,6 +3215,12 @@ AUTO_POSTS.push({ key: "svc_cartype", group: "xizmat", btn: "Narx — mashina tu
 AUTO_POSTS.push({ key: "svc_home_row", group: "xizmat", btn: "A · Bosh oyna: xizmatlar qatori", title: "🧽 Bozor sahifasida «Avto xizmatlar · Asaka» ikonkalar qatori (moyka, servis, 🆘 evakuator…) — foydalanuvchi hududi bo'yicha", when: "Bosh oynada doim" });
 AUTO_POSTS.push({ key: "svc_home_feed", group: "xizmat", btn: "C · E'lonlar orasida xizmat kartasi", title: "🔍 E'lonlar orasida «Mashina olishdan oldin tekshirtiring» kartasi va e'lon sahifasida «Bu mashina uchun xizmatlar»", when: "Bozor va e'lon sahifasida" });
 AUTO_POSTS.push({ key: "svc_home_banner", group: "xizmat", btn: "B · Bosh oyna: banner", title: "📣 Bosh oynada «Asakada N ta avto xizmat» banneri (yopsa — 3 kun chiqmaydi). Muddati: ilova → Admin → Avto xizmatlar", when: "Bosh oynada, belgilangan muddatgacha" });
+// 🔎 So'rov e'lonlari — «Ijaraga olaman» (wanted.js)
+AUTO_POSTS.push({ key: "wanted", group: "sorov", btn: "Ijaraga olaman (so'rov e'lonlari)", title: "🔎 Odamlar qanday mashina, qancha muddatga va byudjet bilan kerakligini yozadi → admin tasdiqlaydi. Ilovada «So'rovlar» bo'limi, botda /olaman", when: "ariza kelganda" });
+AUTO_POSTS.push({ key: "wanted_nasiya", group: "sorov", btn: "Nasiyaga olaman", title: "💳 «Nasiyaga olaman» so'rovi: qanday mashina, boshlang'ich to'lov, oyiga qancha va necha oyga. Mos «Nasiyaga beraman» sotuvchilariga xabar boradi (asosiy «Ijaraga olaman» o'chiq bo'lsa ishlamaydi)", when: "ariza kelganda" });
+AUTO_POSTS.push({ key: "wanted_post", group: "sorov", btn: "So'rov — kanalga alohida post", title: "🖼 Har tasdiqlangan so'rov kanalga kartochka-rasm bilan chiqadi (e'lonlar uslubida). Topilganda «TOPILDI», muddati o'tganda «MUDDATI TUGADI» deb yangilanadi", when: "tasdiqlanganda" });
+AUTO_POSTS.push({ key: "wanted_digest", group: "sorov", btn: "So'rov — kunlik jamlanma", title: "📋 Kanalga kuniga bir marta (20:00) «Bugun ijaraga olmoqchilar» ro'yxati", when: "har kuni 20:00" });
+AUTO_POSTS.push({ key: "wanted_match", group: "sorov", btn: "So'rov ↔ e'lon egalari moslashtirish", title: "🔑 So'rov tasdiqlansa — shu viloyatdagi mos «Ijaraga / Nasiyaga beraman» egalariga xabar; yangi shunday e'lon chiqsa — mos so'rov egalariga xabar", when: "tasdiqlanganda / ijara e'loni chiqqanda" });
 AUTO_POSTS.push({ key: "ui_v2", group: "tizim", btn: "Yangi dizayn (ilova)", title: "🖌 Mini App yangi ko'rinishda: ko'k sarlavha, yangi kartalar va pastki menyu. O'chirilsa — klassik (hozirgi) dizayn", when: "ilova ochilganda" });
 AUTO_POSTS.push({ key: "admin_ad_edit", group: "tizim", btn: "Admin e'lonni tuzatishi", title: "✏️ Admin e'lon ma'lumotini o'zi tuzatadi (yil, probeg, kraska, rang, narx, viloyat…): Moderatsiyada kutayotganlarini tasdiqlashdan oldin, kanaldagilarini e'lon sahifasidan (kanal posti ham yangilanadi). Xohlasa sotuvchiga nima o'zgargani yuboriladi", when: "Moderatsiya va e'lon sahifasi" });
 AUTO_POSTS.push({ key: "app_push", group: "tizim", btn: "Android ilova: push", title: "🔔 Bot yuboradigan shaxsiy xabarlar (e'lon tasdiqlandi, narx tushdi, bron…) Android ilovaga push bo'lib ham boradi. Kerak: Railway'da FCM_SERVICE_ACCOUNT", when: "Foydalanuvchi 2 daqiqa ichida botda bo'lmasa" });
@@ -3644,7 +3653,7 @@ bot.callbackQuery("admin_autoposts", async (ctx) => {
   await checkChannelReactions(); // 🔥 👍 🤔 kanalda yoqilganini tekshiramiz
   await showAutoPosts(ctx);
 });
-bot.callbackQuery(/^ap_pg:([0-4])$/, async (ctx) => {
+bot.callbackQuery(/^ap_pg:([0-5])$/, async (ctx) => {
   if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {});
   autoPage = Number(ctx.match[1]);
   await ctx.answerCallbackQuery().catch(() => {});
@@ -7082,6 +7091,7 @@ async function publishApprovedAd(adOrId) {
       console.log(`⚠️ ${ad.userId} ID egasi botni blok qilgani sababli xabar bormadi.`);
     }
     notifyAlertsForAd(ad, msg.message_id); // 🔔 mos obunachilarga (tungi sokinlik bilan)
+    if (isRentAd(ad) || isNasAd(ad)) wanted.onAd(ad).catch(() => {}); // 🔎 «Ijaraga / Nasiyaga olaman» so'rov egalariga
     return { ok: true, msgId: msg.message_id };
   } catch (e) {
     console.error("Kanalga yuborishda xatolik:", e);
@@ -9589,6 +9599,7 @@ dbReady.finally(async () => {
   soldPost.ensureSchema(); // 🎉 «Sotildi» xabari id/ko'rinishi
   rentSvc.ensureCal(); // 📅 ijara kalendari
   services.ensure().then(() => svcBook.ensure()); // 🛠 xizmatlar katalogi + 📅 bron
+  wanted.ensure().catch((e) => console.error("🔎 wanted jadvali:", e.message)); // 🔎 so'rov e'lonlari
   appAuth.ensure(); // 📱 Android ilova kirishi
   push.ensure(); // 🔔 push qurilmalari
   quickSell.ensure().then(() => quickSell.startTimer()); // ⚡ tez sotish
@@ -9622,7 +9633,7 @@ dbReady.finally(async () => {
       VIP_PRICE, VIP_CARD, VIP_CARD_NAME, payCard, payCardName, salonDailyLimit, promoEnabled,
       // Bot ham, Mini App ham aynan shu funksiyalarni chaqiradi:
       checkCanPostAd, submitNewAdToAdmin, sanitizeText, normalizePhone, parseAdPrice, currency: CUR, catsOn: () => catsOn(),
-      referral, quickSell, services, svcBook, appAuth, push, RENT, rentSvc, NAS, nasOn: () => nasOn(),
+      referral, quickSell, services, svcBook, appAuth, push, wanted, RENT, rentSvc, NAS, nasOn: () => nasOn(),
       // ✏️ admin joylangan e'lonni tuzatganda kanal postini qayta chizish
       adminRefreshPost: async (id) => {
         const [[ad]] = await db.execute("SELECT * FROM ads WHERE id = ?", [id]);
@@ -9633,7 +9644,7 @@ dbReady.finally(async () => {
           catch (e2) { return { ok: false, error: e2.description || e2.message }; }
         }
       },
-      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), svcCab: isAutoOn("services_dir") && isAutoOn("svc_cabinet"), svcBook: isAutoOn("services_dir") && isAutoOn("svc_booking"), svcCarType: isAutoOn("services_dir") && isAutoOn("svc_cartype"), svcRow: isAutoOn("services_dir") && isAutoOn("svc_home_row"), svcFeed: isAutoOn("services_dir") && isAutoOn("svc_home_feed"), svcBanner: isAutoOn("services_dir") && isAutoOn("svc_home_banner") && !(Number(botSettings.get("svc:banner_until")) > 0 && Number(botSettings.get("svc:banner_until")) < Date.now()), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row"), rentHidePhone: isAutoOn("rent_hide_phone"), district: isAutoOn("district"), adminEdit: isAutoOn("admin_ad_edit"), uiV2: isAutoOn("ui_v2") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"), rentHidePhone: () => isAutoOn("rent_hide_phone"),
+      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), svcCab: isAutoOn("services_dir") && isAutoOn("svc_cabinet"), svcBook: isAutoOn("services_dir") && isAutoOn("svc_booking"), svcCarType: isAutoOn("services_dir") && isAutoOn("svc_cartype"), svcRow: isAutoOn("services_dir") && isAutoOn("svc_home_row"), svcFeed: isAutoOn("services_dir") && isAutoOn("svc_home_feed"), svcBanner: isAutoOn("services_dir") && isAutoOn("svc_home_banner") && !(Number(botSettings.get("svc:banner_until")) > 0 && Number(botSettings.get("svc:banner_until")) < Date.now()), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row"), rentHidePhone: isAutoOn("rent_hide_phone"), district: isAutoOn("district"), adminEdit: isAutoOn("admin_ad_edit"), uiV2: isAutoOn("ui_v2"), wanted: isAutoOn("wanted"), wantedNas: isAutoOn("wanted") && isAutoOn("wanted_nasiya") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"), rentHidePhone: () => isAutoOn("rent_hide_phone"),
       requestSoldToAdmin, changeAdPrice, submitAdEditToAdmin, submitVipRequest, useFreeUp,
       estimateCarPrice, market, submitDealerApplication, getSalonAdStatus, submitSalonAd, getReferralInfo, SALON_LIMITS, SALON_MEDIA_TIP, DIST,
       logUserAction, getAdVotes,

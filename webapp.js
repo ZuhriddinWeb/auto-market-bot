@@ -2039,6 +2039,21 @@ function startWebApp(deps) {
       const S = deps.services; if (!S || !S.on()) return sendJson(s, 404, { ok: false, error: "Bo'lim o'chirilgan." });
       const r = await S.detail(int(m[1]), u); if (r.ok) svcPhoto(r.item); sendJson(s, r.ok ? 200 : 404, r);
     }],
+    // 🔎 So'rov e'lonlari — «Ijaraga olaman» (wanted.js)
+    ["GET", /^\/api\/wanted$/, async (q, s, u, m, url) => { const W = deps.wanted; sendJson(s, 200, W ? await W.list(u, { region: url.searchParams.get("region"), kind: url.searchParams.get("kind") }) : { ok: true, on: false, items: [], mine: [] }); }],
+    ["GET", /^\/api\/wanted\/summary$/, async (q, s, u, m, url) => { const W = deps.wanted; sendJson(s, 200, W ? await W.summary({ region: url.searchParams.get("region"), kind: url.searchParams.get("kind") }) : { ok: true, on: false, count: 0 }); }],
+    ["POST", /^\/api\/wanted$/, async (q, s, u) => {
+      const W = deps.wanted; if (!W) return sendJson(s, 404, { ok: false, error: "Topilmadi" });
+      const b = await readJson(q);
+      const r = await once(`${u.id}:wanted`, () => W.apply(u, b)); if (r.ok) logLine(u, "🔎 «Ijaraga olaman» so'rovi yubordi", "wanted"); sendJson(s, r.ok ? 200 : 400, r);
+    }],
+    ["POST", /^\/api\/wanted\/(\d+)\/close$/, async (q, s, u, m) => { const W = deps.wanted; const r = W ? await W.close(int(m[1]), u, isAdmin(u)) : { ok: false, error: "Topilmadi" }; sendJson(s, r.ok ? 200 : 400, r); }],
+    ["GET", /^\/api\/wanted\/for-ad\/(\d+)$/, async (q, s, u, m) => {
+      const W = deps.wanted; if (!W) return sendJson(s, 200, { ok: true, items: [] });
+      const [[ad]] = await db.execute("SELECT id, userId, carDetails, year, region, deal_type, status, rent_status, nasiya_json FROM ads WHERE id = ?", [int(m[1])]);
+      if (!ad || (Number(ad.userId) !== Number(u.id) && !isAdmin(u))) return sendJson(s, 200, { ok: true, items: [] });
+      sendJson(s, 200, { ok: true, items: await W.forAd(ad) });
+    }],
     ["POST", /^\/api\/services\/apply$/, async (q, s, u) => { const r = deps.services ? await deps.services.apply(u, await readJson(q)) : { ok: false, error: "Topilmadi" }; if (r.ok) logLine(u, "🛠 Xizmat arizasi yubordi", "svc"); sendJson(s, r.ok ? 200 : 400, r); }],
     ["POST", /^\/api\/services\/(\d+)\/call$/, async (q, s, u, m) => { if (deps.services) await deps.services.call(int(m[1])); sendJson(s, 200, { ok: true }); }],
     // 📅 Bron / so'rov (svcbook.js)
