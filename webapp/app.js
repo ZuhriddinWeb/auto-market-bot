@@ -4983,8 +4983,9 @@
     post: ["E'lon postining o'zida", "Tugmalar, belgilar, holat ramkalari"],
     sotuvchi: ["Sotuvchilarga", "Shaxsiy eslatmalar va narx takliflari"],
     tizim: ["Kanal tizimi va moderatsiya", "Navbat, izohlar, pullik postlar, viloyat kanallari"],
+    sorov: ["🔎 So'rov e'lonlari", "«Ijaraga olaman» va «Nasiyaga olaman»: kanal posti, jamlanma, mos egalarga xabar"],
   };
-  var FEAT_ORDER = ["yangi", "kanal", "voqea", "tizim", "post", "sotuvchi"];
+  var FEAT_ORDER = ["sorov", "yangi", "kanal", "voqea", "tizim", "post", "sotuvchi"];
   function screenAdminFeatures(m, query) {
     if (!me || !me.isAdmin) { replaceTo("/"); return; }
     var alive = true, data = null, filter = query.get("g") || "all", search = "";
