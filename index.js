@@ -1588,7 +1588,7 @@ bot.use(async (ctx, next) => {
 const mainMenu = new Keyboard()
   .text("📝 E'lon berish").text("🔍 Mashina qidirish").row()
   .text("📂 Mening e'lonlarim").text("🎁 Bepul VIP (UP)").row()
-  .text("🧮 Mashina narxini aniqlash").row()
+  .text("🔎 Mashina olaman").text("🧮 Mashina narxini aniqlash").row()
   .text("💳 Bo'lib to'lashni hisoblash").row()
   .text("🔔 Obunalarim").text("🛠 Avto xizmatlar").row()
   .text("🏢 Avtosalon bo'lish").text("📢 Salon reklamasi").row()
@@ -3199,7 +3199,12 @@ const services = require("./services").createServices({ db, bot, ADMIN_ID, Inlin
   getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v), payCard: () => payCard(), payCardName: () => payCardName(), DIST, book: () => svcBook, appLink: (p) => miniAppLink(p) });
 // 📅 Xizmatlar: tanlash → jami summa → bron / so'rov (svcbook.js)
 const wanted = require("./wanted").createWanted({ db, bot, ADMIN_ID, InlineKeyboard, InputFile, isAutoOn, CHANNEL_ID, sharp, getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v),
-  appLink: (p) => miniAppLink(p), inviteLink: () => inviteLink(), hashTag, phoneFmt, regions: () => catalog.AD_OPTIONS.regions }); // 🔎 «Ijaraga olaman»
+  appLink: (p) => miniAppLink(p), inviteLink: () => inviteLink(), hashTag, phoneFmt, CUR, regions: () => catalog.AD_OPTIONS.regions }); // 🔎 «Olaman»: sotib / ijaraga / nasiyaga
+// 💬 «Olaman» e'loni chatda ham (wantedbot.js): savol-javob tarzida, ilovasiz
+require("./wantedbot").createWantedBot({ bot, InlineKeyboard, wanted, WEBAPP_URL, regions: () => catalog.AD_OPTIONS.regions, brands: () => catalog.brandsFor("car"),
+  carName: (t) => { const m = catalog.matchCarDetails(t), b = m.modelId && catalog.brandById(m.brandId), x = m.modelId && catalog.modelById(m.modelId); return b && x ? catalog.carName(b.name, x.name) : t; },
+  lastPhone: async (uid) => { const [[r]] = await db.execute("SELECT phone FROM ads WHERE userId = ? ORDER BY id DESC LIMIT 1", [uid]); const p = String((r && r.phone) || "").replace(/\D/g, ""); return /^998\d{9}$/.test(p) ? p : null; },
+  isMenu: (ctx) => isGlobalAction(ctx), isSubscribed: (ctx) => isSubscribed(ctx), askForSub: (ctx) => askForSub(ctx), log: (from, t) => logUserAction(from, t) });
 const svcBook = require("./svcbook").createSvcBook({ db, bot, ADMIN_ID, InlineKeyboard, isAutoOn, services, appLink: (p) => miniAppLink(p) });
 // 📱 Android ilova: «Telegram orqali kirish» (appauth.js) — bitta baza, bitta API
 const appAuth = require("./appauth").createAppAuth({ db, bot, InlineKeyboard, botUsername: () => BOT_LINK_USERNAME });
@@ -3217,6 +3222,7 @@ AUTO_POSTS.push({ key: "svc_home_feed", group: "xizmat", btn: "C · E'lonlar ora
 AUTO_POSTS.push({ key: "svc_home_banner", group: "xizmat", btn: "B · Bosh oyna: banner", title: "📣 Bosh oynada «Asakada N ta avto xizmat» banneri (yopsa — 3 kun chiqmaydi). Muddati: ilova → Admin → Avto xizmatlar", when: "Bosh oynada, belgilangan muddatgacha" });
 // 🔎 So'rov e'lonlari — «Ijaraga olaman» (wanted.js)
 AUTO_POSTS.push({ key: "wanted", group: "sorov", btn: "«Olaman» e'lonlari (ijaraga olaman)", title: "🔎 Odamlar o'zi e'lon beradi: qanday mashina, qancha muddatga va byudjet bilan kerak → admin tasdiqlaydi → kanalga chiqadi. Ilovada «E'lon berish → Olaman», botda /olaman", when: "ariza kelganda" });
+AUTO_POSTS.push({ key: "wanted_buy", group: "sorov", btn: "Sotib olaman", title: "🛒 «Sotib olaman» e'loni: qanday mashina, narxi qanchagacha, korobka va probeg. Mos «Sotaman» sotuvchilariga xabar boradi (asosiy «Olaman e'lonlari» o'chiq bo'lsa ishlamaydi)", when: "ariza kelganda" });
 AUTO_POSTS.push({ key: "wanted_nasiya", group: "sorov", btn: "Nasiyaga olaman", title: "💳 «Nasiyaga olaman» so'rovi: qanday mashina, boshlang'ich to'lov, oyiga qancha va necha oyga. Mos «Nasiyaga beraman» sotuvchilariga xabar boradi (asosiy «Ijaraga olaman» o'chiq bo'lsa ishlamaydi)", when: "ariza kelganda" });
 AUTO_POSTS.push({ key: "wanted_post", group: "sorov", btn: "Olaman e'loni — kanalga alohida post", title: "🖼 Har tasdiqlangan so'rov kanalga kartochka-rasm bilan chiqadi (e'lonlar uslubida). Topilganda «TOPILDI», muddati o'tganda «MUDDATI TUGADI» deb yangilanadi", when: "tasdiqlanganda" });
 AUTO_POSTS.push({ key: "wanted_digest", group: "sorov", btn: "Olaman e'lonlari — kunlik jamlanma", title: "📋 Kanalga kuniga bir marta (20:00) «Bugun ijaraga olmoqchilar» ro'yxati", when: "har kuni 20:00" });
@@ -7091,7 +7097,7 @@ async function publishApprovedAd(adOrId) {
       console.log(`⚠️ ${ad.userId} ID egasi botni blok qilgani sababli xabar bormadi.`);
     }
     notifyAlertsForAd(ad, msg.message_id); // 🔔 mos obunachilarga (tungi sokinlik bilan)
-    if (isRentAd(ad) || isNasAd(ad)) wanted.onAd(ad).catch(() => {}); // 🔎 «Ijaraga / Nasiyaga olaman» so'rov egalariga
+    wanted.onAd(ad).catch(() => {}); // 🔎 «Sotib / Ijaraga / Nasiyaga olaman» e'loni egalariga
     return { ok: true, msgId: msg.message_id };
   } catch (e) {
     console.error("Kanalga yuborishda xatolik:", e);
@@ -7617,6 +7623,7 @@ function sellIntroKb() {
   const kb = new InlineKeyboard().webApp(mode === "both" ? "📲 Formada to'ldirish" : "📲 E'lon berish (Telegram ichida)", `${WEBAPP_URL}/#/new`).row();
   if (mode === "both") kb.text("💬 Chatda to'ldirish", "ad_via_bot");
   else if (mode === "app") kb.text("💬 Forma ochilmasa — chatda to'ldirish", "ad_via_bot");
+  if (wanted.on()) kb.row().text("🔎 Sotmayman, mashina olaman", "wb_start");
   return kb;
 }
 // Zaxira: forma ochilmasa — chatda (savol-javob). «Faqat forma» rejimida ham ishlaydi.
@@ -9644,7 +9651,7 @@ dbReady.finally(async () => {
           catch (e2) { return { ok: false, error: e2.description || e2.message }; }
         }
       },
-      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), svcCab: isAutoOn("services_dir") && isAutoOn("svc_cabinet"), svcBook: isAutoOn("services_dir") && isAutoOn("svc_booking"), svcCarType: isAutoOn("services_dir") && isAutoOn("svc_cartype"), svcRow: isAutoOn("services_dir") && isAutoOn("svc_home_row"), svcFeed: isAutoOn("services_dir") && isAutoOn("svc_home_feed"), svcBanner: isAutoOn("services_dir") && isAutoOn("svc_home_banner") && !(Number(botSettings.get("svc:banner_until")) > 0 && Number(botSettings.get("svc:banner_until")) < Date.now()), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row"), rentHidePhone: isAutoOn("rent_hide_phone"), district: isAutoOn("district"), adminEdit: isAutoOn("admin_ad_edit"), uiV2: isAutoOn("ui_v2"), wanted: isAutoOn("wanted"), wantedNas: isAutoOn("wanted") && isAutoOn("wanted_nasiya") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"), rentHidePhone: () => isAutoOn("rent_hide_phone"),
+      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), svcCab: isAutoOn("services_dir") && isAutoOn("svc_cabinet"), svcBook: isAutoOn("services_dir") && isAutoOn("svc_booking"), svcCarType: isAutoOn("services_dir") && isAutoOn("svc_cartype"), svcRow: isAutoOn("services_dir") && isAutoOn("svc_home_row"), svcFeed: isAutoOn("services_dir") && isAutoOn("svc_home_feed"), svcBanner: isAutoOn("services_dir") && isAutoOn("svc_home_banner") && !(Number(botSettings.get("svc:banner_until")) > 0 && Number(botSettings.get("svc:banner_until")) < Date.now()), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row"), rentHidePhone: isAutoOn("rent_hide_phone"), district: isAutoOn("district"), adminEdit: isAutoOn("admin_ad_edit"), uiV2: isAutoOn("ui_v2"), wanted: isAutoOn("wanted"), wantedNas: isAutoOn("wanted") && isAutoOn("wanted_nasiya"), wantedBuy: isAutoOn("wanted") && isAutoOn("wanted_buy") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"), rentHidePhone: () => isAutoOn("rent_hide_phone"),
       requestSoldToAdmin, changeAdPrice, submitAdEditToAdmin, submitVipRequest, useFreeUp,
       estimateCarPrice, market, submitDealerApplication, getSalonAdStatus, submitSalonAd, getReferralInfo, SALON_LIMITS, SALON_MEDIA_TIP, DIST,
       logUserAction, getAdVotes,

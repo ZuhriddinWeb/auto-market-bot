@@ -1489,6 +1489,7 @@ function startWebApp(deps) {
       count("SELECT COUNT(*) AS c FROM salon_ads WHERE status = 'pending'"),
       count("SELECT COUNT(*) AS c FROM users WHERE COALESCE(is_dealer, 0) = 0 AND dealer_name IS NOT NULL"),
     ]);
+    const wantedN = deps.wanted ? await deps.wanted.pendingCount().catch(() => 0) : 0;
     const [users, usersToday, activeAds, adsToday, soldWeek, dealersN, banned, income30, salonIncome30, paidAds30] = await Promise.all([
       count("SELECT COUNT(*) AS c FROM users"),
       count("SELECT COUNT(*) AS c FROM users WHERE joined_at >= CURDATE()"),
@@ -1502,7 +1503,7 @@ function startWebApp(deps) {
       count("SELECT COALESCE(SUM(paid_amount), 0) AS c FROM ads WHERE paid_amount > 0 AND status IN ('active', 'sold') AND created_at >= NOW() - INTERVAL 30 DAY"),
     ]);
     sendJson(res, 200, { ok: true,
-      queue: { ads, edits, bumps, sold, payments: pays, salons, dealers, total: ads + edits + bumps + sold + pays + salons + dealers },
+      queue: { ads, edits, bumps, sold, payments: pays, salons, dealers, wanted: wantedN, total: ads + edits + bumps + sold + pays + salons + dealers + wantedN },
       stats: { users, usersToday, activeAds, adsToday, soldWeek, dealers: dealersN, banned, income30: income30 + salonIncome30 + paidAds30 },
       awaitingInput: A.adminAwaiting(), broadcast: A.broadcastStatus(),
       maintenance: deps.maintenance ? deps.maintenance.info() : { on: false } });
@@ -1677,7 +1678,8 @@ function startWebApp(deps) {
     const [pays] = await db.execute("SELECT v.id AS reqId, v.kind, v.amount, v.screenshotId, v.created_at AS reqAt, v.userId AS payer, a.* FROM vip_requests v LEFT JOIN ads a ON a.id = v.adId WHERE v.status = 'pending' ORDER BY v.id ASC LIMIT 30");
     const [salons] = await db.execute("SELECT * FROM salon_ads WHERE status = 'pending' ORDER BY id ASC LIMIT 20");
     const [dealers] = await db.execute("SELECT id, first_name, username, dealer_name, dealer_phone, joined_at FROM users WHERE COALESCE(is_dealer, 0) = 0 AND dealer_name IS NOT NULL ORDER BY id DESC LIMIT 30");
-    const um = await userMap([...ads, ...edits, ...qs, ...salons].map(x => x.userId).concat(pays.map(p => p.payer)));
+    const wants = deps.wanted ? await deps.wanted.pending().catch(() => []) : [];
+    const um = await userMap([...ads, ...edits, ...qs, ...salons, ...wants].map(x => x.userId).concat(pays.map(p => p.payer)));
     const warnMap = new Map();
     if (AF() && AF().kanal) for (const a of ads) warnMap.set(Number(a.id), await AF().kanal.adWarnings(a).catch(() => []));
     const adView = (a) => ({
@@ -1688,6 +1690,7 @@ function startWebApp(deps) {
     });
     const P = PROMOS || {};
     sendJson(res, 200, { ok: true,
+      wanted: wants.map(w => ({ ...w, user: who(um, w.userId), at: w.createdAt })),
       ads: ads.map(a => ({ ...adView(a), warnings: warnMap.get(Number(a.id)) || [], user: who(um, a.userId), urgent: !!a.urgent, paid: Number(a.paid_amount) || 0, receipt: fileUrl(a.receiptId, 960), createdAt: a.created_at })),
       edits: edits.map(e => ({ ...adView(e), editId: Number(e.editId), oldAdId: Number(e.oldAdId), user: who(um, e.userId), createdAt: e.created_at })),
       bumps: qs.filter(q => q.kind === "bump").map(q => ({ ...adView(q), user: who(um, q.userId), at: q.qAt })),
@@ -2050,7 +2053,7 @@ function startWebApp(deps) {
     ["POST", /^\/api\/wanted\/(\d+)\/close$/, async (q, s, u, m) => { const W = deps.wanted; const r = W ? await W.close(int(m[1]), u, isAdmin(u)) : { ok: false, error: "Topilmadi" }; sendJson(s, r.ok ? 200 : 400, r); }],
     ["GET", /^\/api\/wanted\/for-ad\/(\d+)$/, async (q, s, u, m) => {
       const W = deps.wanted; if (!W) return sendJson(s, 200, { ok: true, items: [] });
-      const [[ad]] = await db.execute("SELECT id, userId, carDetails, year, region, deal_type, status, rent_status, nasiya_json FROM ads WHERE id = ?", [int(m[1])]);
+      const [[ad]] = await db.execute("SELECT id, userId, carDetails, year, region, deal_type, status, rent_status, nasiya_json, price, price_is_cash, probeg, transmission, category FROM ads WHERE id = ?", [int(m[1])]);
       if (!ad || (Number(ad.userId) !== Number(u.id) && !isAdmin(u))) return sendJson(s, 200, { ok: true, items: [] });
       sendJson(s, 200, { ok: true, items: await W.forAd(ad) });
     }],
@@ -2133,6 +2136,15 @@ function startWebApp(deps) {
     ["POST", /^\/api\/admin\/post\/send$/, (q, s, u) => handleAdminPostSend(q, s, u)],
     ["GET", /^\/api\/admin\/post\/list$/, (q, s, u) => handleAdminPostList(q, s, u)],
     ["POST", /^\/api\/admin\/post\/(\d+)\/cancel$/, (q, s, u, m) => handleAdminPostCancel(q, s, u, int(m[1]))],
+    // 🔎 «Olaman» e'loni: tasdiqlash / sabab bilan rad etish / tuzatish
+    ["POST", /^\/api\/admin\/wanted$/, async (q, s, u) => {
+      if (!needAdmin(s, u)) return;
+      const W = deps.wanted, b = (await readJson(q)) || {}, id = int(b.id);
+      if (!W || !id) return sendJson(s, 400, { ok: false, error: "Topilmadi." });
+      const r = await once(`wanted:${id}`, () => (b.action === "ok" ? W.approve(id) : b.action === "no" ? W.reject(id, b.reason) : b.action === "edit" ? W.adminEdit(id, b.f) : { ok: false, error: "Noma'lum amal." }));
+      if (r.ok) logLine(u, `🖥 Admin (ilova): olaman S${id} — ${b.action}`, null, 0);
+      sendJson(s, r.ok ? 200 : 400, r);
+    }],
     ["GET", /^\/api\/admin\/queue$/, (q, s, u) => handleAdminQueue(q, s, u)],
     ["POST", /^\/api\/admin\/action$/, (q, s, u) => handleAdminAction(q, s, u)],
     ["POST", /^\/api\/admin\/text$/, (q, s, u) => handleAdminText(q, s, u)],

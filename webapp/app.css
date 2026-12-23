@@ -1813,3 +1813,18 @@ a.ap-mini { text-decoration: none; display: inline-flex; align-items: center; }
 .wn-picked .chip.on-pick { background: var(--brand); color: #fff; box-shadow: none; cursor: pointer; }
 .wn-sub { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
 .wn-picked .chip.on-pick { width: auto; flex: none; }
+.wn-badge.nasiya { color: #0a8754; background: var(--deal-soft); }
+.wn-badge.buy { color: #6a3df0; background: #efe9ff; }
+[data-theme="dark"] .wn-badge.buy { color: #b9a4ff; background: #2a2150; }
+.a-body > .wn-badge { align-self: flex-start; }
+.kind-pick .deal-seg.seg1 { grid-template-columns: 1fr; }
+.a-body > .wn-badge { justify-self: start; width: fit-content; }
+[data-theme="dark"] .wn-badge.nasiya { color: #4cd39a; }
+/* E'lon turi: har bir tugma alohida kartochka, yozuvi to'liq */
+.kind-pick { gap: 8px; }
+.kind-pick .kp-l { font-size: 14.5px; letter-spacing: 0; text-transform: none; color: var(--ink); }
+.kind-pick .deal-seg.form-seg, [data-ui="v2"] .kind-pick .deal-seg.form-seg { padding: 0; gap: 8px; background: none; border: 0; box-shadow: none; }
+.kind-pick .deal-seg .seg-b, [data-ui="v2"] .kind-pick .deal-seg .seg-b { min-height: 58px; padding: 8px 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: var(--surface); color: var(--ink); border: 1.5px solid var(--line); border-radius: 12px; font-size: 14px; line-height: 1.15; box-shadow: none; }
+.kind-pick .deal-seg .seg-b.on, .kind-pick .deal-seg .seg-b.on.nas, .kind-pick .deal-seg .seg-b.on:last-child { background: var(--accent); border-color: var(--accent); color: #fff; }
+.kind-pick .kb-1, .kind-pick .kb-2 { white-space: nowrap; }
+.kind-pick + .kind-pick { margin-top: 14px; }
