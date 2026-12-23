@@ -796,16 +796,16 @@
         head.appendChild(h("div", { class: "deal-seg", role: "tablist", "aria-label": "Sotuv yoki ijara" }, [segBtn("sale", "🏷 Sotuv"), segBtn("rent", "🔑 Ijara")]));
         // 🔎 Ijarada: «Ijaraga olmoqchilar: N ta so'rov» — mashina egalari mijoz topadi, izlovchi so'rov qoldiradi
         if (isR && flag("wanted")) {
-          var ws = h("button", { type: "button", class: "wn-strip", onclick: function () { go("/wanted"); } }, [h("span", { class: "wn-ico", text: "🔎" }), h("span", { class: "wn-tx" }, [h("b", { text: "Ijaraga olmoqchilar" }), h("small", { text: wantCount == null ? "So'rovlar va «Ijaraga olaman»" : wantCount ? wantCount + " ta faol so'rov — mashinangiz bo'lsa qo'ng'iroq qiling" : "Mashina kerakmi? So'rov qoldiring" })]), icon("chev")]);
+          var ws = h("button", { type: "button", class: "wn-strip", onclick: function () { go("/wanted"); } }, [h("span", { class: "wn-ico", text: "🔎" }), h("span", { class: "wn-tx" }, [h("b", { text: "Ijaraga olmoqchilar" }), h("small", { text: wantCount == null ? "«Ijaraga olaman» e'lonlari" : wantCount ? wantCount + " ta «olaman» e'loni — mashinangiz bo'lsa qo'ng'iroq qiling" : "Mashina kerakmi? «Ijaraga olaman» e'loni bering" })]), icon("chev")]);
           head.appendChild(ws);
-          if (wantCount == null) api("/api/wanted/summary").then(function (r) { if (r && r.ok) { wantCount = r.count || 0; var sm = ws.querySelector("small"); if (sm) sm.textContent = wantCount ? wantCount + " ta faol so'rov — mashinangiz bo'lsa qo'ng'iroq qiling" : "Mashina kerakmi? So'rov qoldiring"; } });
+          if (wantCount == null) api("/api/wanted/summary").then(function (r) { if (r && r.ok) { wantCount = r.count || 0; var sm = ws.querySelector("small"); if (sm) sm.textContent = wantCount ? wantCount + " ta «olaman» e'loni — mashinangiz bo'lsa qo'ng'iroq qiling" : "Mashina kerakmi? «Ijaraga olaman» e'loni bering"; } });
         }
       }
       // 💳 «Nasiya» filtri yoqilganda: «Nasiyaga olmoqchilar» — sotuvchi xaridor topadi
       if (market.f.dealType !== "rent" && market.f.nasiya && flag("wantedNas")) {
-        var wsn = h("button", { type: "button", class: "wn-strip", onclick: function () { go("/wanted?kind=nasiya"); } }, [h("span", { class: "wn-ico", text: "💳" }), h("span", { class: "wn-tx" }, [h("b", { text: "Nasiyaga olmoqchilar" }), h("small", { text: "So'rovlar va «Nasiyaga olaman»" })]), icon("chev")]);
+        var wsn = h("button", { type: "button", class: "wn-strip", onclick: function () { go("/wanted?kind=nasiya"); } }, [h("span", { class: "wn-ico", text: "💳" }), h("span", { class: "wn-tx" }, [h("b", { text: "Nasiyaga olmoqchilar" }), h("small", { text: "«Nasiyaga olaman» e'lonlari" })]), icon("chev")]);
         head.appendChild(wsn);
-        api("/api/wanted/summary?kind=nasiya").then(function (r) { var sm = wsn.querySelector("small"); if (r && r.ok && sm) sm.textContent = r.count ? r.count + " ta faol so'rov — mashinangiz bo'lsa qo'ng'iroq qiling" : "Nasiyaga mashina kerakmi? So'rov qoldiring"; });
+        api("/api/wanted/summary?kind=nasiya").then(function (r) { var sm = wsn.querySelector("small"); if (r && r.ok && sm) sm.textContent = r.count ? r.count + " ta «olaman» e'loni — mashinangiz bo'lsa qo'ng'iroq qiling" : "Nasiyaga mashina kerakmi? «Nasiyaga olaman» e'loni bering"; });
       }
       // Qidiruv: yozilgan so'z bo'yicha (e'lon nomida) + katalogdan aniq model takliflari
       var search = h("input", { class: "input", type: "search", id: "in-q", placeholder: "Marka yoki model qidirish", "aria-label": "Qidiruv", enterkeyhint: "search", autocomplete: "off", spellcheck: "false" });
@@ -1835,13 +1835,10 @@
         });
       };
       paintSeg();
-      app.appendChild(dealSeg);
-    }
-    // 🔎 Mashina ijaraga olmoqchimi? — so'rov e'loni
-    if ((flag("wanted") && rentOn()) || flag("wantedNas")) {
-      var both = flag("wanted") && rentOn() && flag("wantedNas");
-      app.appendChild(h("button", { type: "button", class: "wn-strip light", onclick: function () { go("/wanted/new" + ((S.deal === "nasiya" || !(flag("wanted") && rentOn())) && flag("wantedNas") ? "?kind=nasiya" : "")); } }, [h("span", { class: "wn-ico", text: "🔎" }), h("span", { class: "wn-tx" }, [h("b", { text: both ? "O'zingiz mashina olmoqchimisiz?" : flag("wantedNas") && !(flag("wanted") && rentOn()) ? "Nasiyaga olmoqchimisiz?" : "O'zingiz ijaraga olmoqchimisiz?" }), h("small", { text: both ? "«Ijaraga olaman» yoki «Nasiyaga olaman» so'rovi — mos e'lonlar chiqsa xabar beramiz" : "So'rov qoldiring — mos e'lon egalariga xabar beramiz" })]), icon("chev")]));
-    }
+      var olRow = !editAd ? olamanSeg(null) : null;
+      app.appendChild(olRow ? h("div", { class: "kind-pick" }, [h("span", { class: "kp-l", text: "Beraman" }), dealSeg]) : dealSeg);
+      if (olRow) app.appendChild(olRow);
+    } else if (!editAd) { var olOnly = olamanSeg(null); if (olOnly) app.appendChild(olOnly); }
     app.appendChild(secTitle(1, "Mashina"));
     app.appendChild(h("div", { class: "group" }, [
       catField,
@@ -2377,6 +2374,12 @@
           var sum = function (k) { return r.items.reduce(function (a, it) { return a + (it.stats && Number(it.stats[k]) || 0); }, 0); };
           myHero.a.textContent = fmtNum(r.items.filter(function (it) { return it.status === "active"; }).length) || "0";
           myHero.v.textContent = fmtNum(sum("views")) || "0"; myHero.c.textContent = fmtNum(sum("contacts")) || "0";
+        }
+        // 🔎 «Olaman» e'lonlari (ijaraga / nasiyaga olaman) — shu yerdan ham ko'rinsin
+        if (flag("wanted") || flag("wantedNas")) {
+          var olBtn = h("button", { type: "button", class: "wn-strip light", onclick: function () { go("/wanted?tab=mine"); } }, [h("span", { class: "wn-ico", text: "🔎" }), h("span", { class: "wn-tx" }, [h("b", { text: "«Olaman» e'lonlarim" }), h("small", { text: "Ijaraga yoki nasiyaga olaman e'lonlari" })]), icon("chev")]);
+          body.appendChild(olBtn);
+          api("/api/wanted").then(function (w) { var sm = olBtn.querySelector("small"); if (w && w.ok && sm && w.mine) { var act = w.mine.filter(function (x) { return x.status === "active" || x.status === "pending"; }).length; sm.textContent = act ? act + " ta faol · bosing va ko'ring" : "Ijaraga yoki nasiyaga mashina kerakmi? E'lon bering"; } });
         }
         if (r.freeUps > 0) body.appendChild(h("div", { class: "notice" }, [h("span", { text: "🚀" }), h("div", null, [h("b", { text: r.freeUps + " ta bepul UP bonusingiz bor" }), h("span", { class: "s", text: "Faol e'lonni oching va «Bepul UP» ni bosing — e'lon kanalda yangi qatorga chiqadi." })])]));
         if (!r.items.length) return body.appendChild(emptyState("Hali e'loningiz yo'q", "Mashinangizni bepul joylang — minglab xaridor kutmoqda.", "E'lon berish", function () { go("/new"); }, "car"));
@@ -3392,6 +3395,21 @@
   var WANT_PURP = [["personal", "Shaxsiy"], ["taxi", "Taksi"], ["cargo", "Yuk tashish"], ["other", "Boshqa"]];
   var WANT_FUELS = ["Benzin", "Metan", "Propan", "Benzin + metan", "Benzin + propan", "Elektr", "Gibrid", "Dizel", "Farqi yo'q"];
   var wantCount = null;
+  // 🧭 E'lon turi: «Beraman» (sotaman / nasiyaga / ijaraga) va «Olaman» (ijaraga / nasiyaga olaman) — bitta joyda
+  function olamanSeg(curKind) {
+    var opts = [].concat(flag("wanted") ? [["rent", "🔎 Ijaraga olaman"]] : []).concat(flag("wantedNas") ? [["nasiya", "💳 Nasiyaga olaman"]] : []);
+    if (!opts.length) return null;
+    return h("div", { class: "kind-pick" }, [h("span", { class: "kp-l", text: "Olaman" }), h("div", { class: "deal-seg form-seg" + (opts.length === 1 ? " seg1" : ""), role: "tablist", "aria-label": "Olaman e'loni" }, opts.map(function (k) {
+      var on = curKind === k[0];
+      return h("button", { type: "button", class: "seg-b" + (on ? " on" : "") + (k[0] === "nasiya" ? " nas" : ""), role: "tab", "aria-selected": on ? "true" : "false", text: k[1], onclick: function () { if (on) return; haptic("select"); replaceTo("/wanted/new" + (k[0] === "nasiya" ? "?kind=nasiya" : "")); } });
+    }))]);
+  }
+  function beramanSeg() {
+    var opts = [["sale", "🏷 Sotaman"]].concat(flag("nasiya") ? [["nasiya", "💳 Nasiyaga"]] : []).concat(rentOn() ? [["rent", "🔑 Ijaraga"]] : []);
+    return h("div", { class: "kind-pick" }, [h("span", { class: "kp-l", text: "Beraman" }), h("div", { class: "deal-seg form-seg" + (opts.length === 3 ? " seg3" : ""), role: "tablist" }, opts.map(function (k) {
+      return h("button", { type: "button", class: "seg-b" + (k[0] === "nasiya" ? " nas" : ""), role: "tab", "aria-selected": "false", text: k[1], onclick: function () { haptic("select"); replaceTo("/new" + (k[0] === "sale" ? "" : "?deal=" + k[0])); } });
+    }))]);
+  }
   function wantCard(w, onChange) {
     var nas = w.kind === "nasiya";
     var chips = (nas
@@ -3400,7 +3418,7 @@
     var st = { active: ["🟢 Faol", "active"], pending: ["⏳ Tekshirilmoqda", "pending"], closed: ["✅ Topildi", "sold"], expired: ["⌛ Muddati tugadi", "sold"], rejected: ["❌ Rad etildi", "urgent"] }[w.status] || ["", ""];
     var acts = [];
     if (w.mine && (w.status === "active" || w.status === "pending")) acts.push(h("button", { type: "button", class: "btn secondary sm", text: "✅ Topdim — yopish", onclick: function () {
-      confirmBox("So'rov yopilsinmi? Kanaldagi post «TOPILDI» deb belgilanadi.", function () { api("/api/wanted/" + w.id + "/close", { json: {} }).then(function (r) { if (!r.ok) return toast(r.error || "Xato"); haptic("success"); toast("✅ Yopildi. Omad!"); if (onChange) onChange(); }); });
+      confirmBox("E'lon yopilsinmi? Kanaldagi post «TOPILDI» deb belgilanadi.", function () { api("/api/wanted/" + w.id + "/close", { json: {} }).then(function (r) { if (!r.ok) return toast(r.error || "Xato"); haptic("success"); toast("✅ Yopildi. Omad!"); if (onChange) onChange(); }); });
     } }));
     if (!w.mine && w.phone) acts.push(h("button", { type: "button", class: "btn sm", onclick: function () { logEvent("want_call", { id: w.id }); openLink("tel:+" + w.phone); } }, [icon("phone"), " Qo'ng'iroq qilish"]));
     if (w.postUrl) acts.push(h("button", { type: "button", class: "btn ghost sm", text: "Kanalda", onclick: function () { openLink(w.postUrl); } }));
@@ -3417,15 +3435,15 @@
   }
   function screenWanted(m, query) {
     var tab = query.get("tab") === "mine" ? "mine" : "all", region = "", kind = flag("wantedNas") && query.get("kind") === "nasiya" ? "nasiya" : query.get("kind") === "rent" ? "rent" : "";
-    app.appendChild(h("h1", { class: "page", text: flag("wantedNas") ? "🔎 Olmoqchilar" : "🔎 Ijaraga olmoqchilar" }));
-    app.appendChild(h("p", { class: "page-sub", text: flag("wantedNas") ? "Ijaraga yoki nasiyaga mashina izlayotganlar. Mashinangiz bo'lsa — qo'ng'iroq qiling. O'zingizga kerak bo'lsa — so'rov qoldiring." : "Mashinangiz bo'lsa — mos so'rov egasiga qo'ng'iroq qiling. O'zingizga kerak bo'lsa — so'rov qoldiring, mos mashina chiqsa xabar beramiz." }));
-    app.appendChild(h("button", { type: "button", class: "btn", style: "margin-bottom:14px", onclick: function () { go("/wanted/new" + (kind === "nasiya" ? "?kind=nasiya" : "")); } }, [icon("plus"), " So'rov qoldirish"]));
+    app.appendChild(h("h1", { class: "page", text: "🔎 Olaman e'lonlari" }));
+    app.appendChild(h("p", { class: "page-sub", text: "Ijaraga yoki nasiyaga mashina izlayotganlarning e'lonlari. Mashinangiz bo'lsa — qo'ng'iroq qiling. O'zingizga kerak bo'lsa — «Olaman» e'lonini bering." }));
+    app.appendChild(h("button", { type: "button", class: "btn", style: "margin-bottom:14px", onclick: function () { go("/wanted/new" + (kind === "nasiya" ? "?kind=nasiya" : "")); } }, [icon("plus"), " Olaman e'loni berish"]));
     var seg = h("div", { class: "seg", role: "tablist" }), regBox = h("div"), body = h("div", { class: "wn-list" });
     app.appendChild(seg); app.appendChild(regBox); app.appendChild(body);
     var data = null;
     function drawSeg() {
       seg.innerHTML = "";
-      [["all", "Faol so'rovlar"], ["mine", "Mening so'rovlarim"]].forEach(function (t) {
+      [["all", "Faol e'lonlar"], ["mine", "Mening e'lonlarim"]].forEach(function (t) {
         seg.appendChild(h("button", { type: "button", role: "tab", "aria-selected": tab === t[0] ? "true" : "false", text: t[1] + (data ? " · " + (t[0] === "all" ? data.items.length : data.mine.length) : ""), onclick: function () { if (tab === t[0]) return; tab = t[0]; drawSeg(); draw(); } }));
       });
     }
@@ -3439,7 +3457,7 @@
         regBox.appendChild(chipGroup(null, function () { return regs.map(function (x) { return { id: x, name: x || "Barcha viloyatlar" }; }); }, function (x) { return region === x.id; }, function (x) { region = x.id; load(); }, { scroll: true }));
       }
       var list = tab === "all" ? data.items : data.mine;
-      if (!list.length) return body.appendChild(tab === "all" ? emptyState("Hozircha so'rov yo'q", region ? region + " bo'yicha faol so'rov yo'q." : "Birinchi bo'lib so'rov qoldiring.", "So'rov qoldirish", function () { go("/wanted/new"); }, "search") : emptyState("So'rovlaringiz yo'q", "Ijaraga mashina kerak bo'lsa — so'rov qoldiring.", "So'rov qoldirish", function () { go("/wanted/new"); }, "search"));
+      if (!list.length) return body.appendChild(tab === "all" ? emptyState("Hozircha e'lon yo'q", region ? region + " bo'yicha faol olaman e'loni yo'q." : "Birinchi bo'lib e'lon bering.", "Olaman e'loni berish", function () { go("/wanted/new"); }, "search") : emptyState("Olaman e'lonlaringiz yo'q", "Ijaraga yoki nasiyaga mashina kerak bo'lsa — e'lon bering.", "Olaman e'loni berish", function () { go("/wanted/new"); }, "search"));
       list.forEach(function (w) { body.appendChild(wantCard(w, load)); });
     }
     function load() { var qs = [region ? "region=" + encodeURIComponent(region) : "", kind ? "kind=" + kind : ""].filter(Boolean).join("&"); api("/api/wanted" + (qs ? "?" + qs : "")).then(function (r) { data = r.ok ? r : { on: true, items: [], mine: [] }; wantCount = null; drawSeg(); draw(); }); }
@@ -3449,11 +3467,10 @@
     var kind = flag("wantedNas") && query && query.get("kind") === "nasiya" ? "nasiya" : "rent", nas = kind === "nasiya";
     if (!flag("wanted") && flag("wantedNas")) { kind = "nasiya"; nas = true; }
     var st = { down: "", monthly: "", months: "", cur: "UZS", extra: [], models: [], other: "", any: false, yearFrom: "", yearTo: "", fuel: "", term: "", purpose: "", budget: "", budgetPer: "day", license: [], exp: "", about: "", region: (me && me.region) || "", district: "", phone: me && me.lastPhone ? String(me.lastPhone).replace(/^998/, "") : "" }, refs = {};
-    app.appendChild(h("h1", { class: "page", text: nas ? "💳 Nasiyaga olaman" : "🔎 Ijaraga olaman" }));
+    app.appendChild(h("h1", { class: "page", text: "E'lon berish" }));
     app.appendChild(h("p", { class: "page-sub", text: nas ? "Qanday mashina, qancha boshlang'ich to'lov va oyiga qancha to'lay olishingizni yozing — admin tekshirgach kanalga chiqadi va mos sotuvchilarga o'zimiz xabar beramiz." : "Qanday mashina kerakligini yozing — admin tekshirgach kanalga chiqadi va mos mashina egalariga o'zimiz xabar beramiz." }));
-    if (flag("wantedNas") && flag("wanted")) app.appendChild(h("div", { class: "deal-seg form-seg", role: "tablist" }, [["rent", "🔑 Ijaraga olaman"], ["nasiya", "💳 Nasiyaga olaman"]].map(function (k) {
-      return h("button", { type: "button", class: "seg-b" + (kind === k[0] ? " on" : "") + (k[0] === "nasiya" ? " nas" : ""), role: "tab", "aria-selected": kind === k[0] ? "true" : "false", text: k[1], onclick: function () { if (kind !== k[0]) { haptic("select"); replaceTo("/wanted/new" + (k[0] === "nasiya" ? "?kind=nasiya" : "")); } } });
-    })));
+    app.appendChild(beramanSeg());
+    var olR = olamanSeg(kind); if (olR) app.appendChild(olR);
     var yNow = new Date().getFullYear(), years = []; for (var y = yNow + 1; y >= 1995; y--) years.push(String(y));
     var modelChips = chipGroup("lbl-models", function () { return [{ id: "*", name: "Farqi yo'q", dashed: true }].concat(WANT_POP.map(function (x) { return { id: x, name: x }; })); },
       function (x) { return x.id === "*" ? st.any : st.models.indexOf(x.id) >= 0; },
@@ -3498,7 +3515,7 @@
       dist.el,
       field(refs, "phone", "Telefon", textInput(st, "phone", { type: "tel", inputmode: "tel", maxlength: "40", placeholder: "90 123 45 67" }), nas ? "Sotuvchilar shu raqamga qo'ng'iroq qiladi." : "Mashina egalari shu raqamga qo'ng'iroq qiladi."),
     ]));
-    setMain("So'rovni yuborish", function () {
+    setMain("E'lonni yuborish", function () {
       var models = st.models.slice(); if (st.other.trim()) models.push(st.other.trim());
       if (!st.any && !models.length) { setError(refs, "models", "Model tanlang yoki «Farqi yo'q» ni bosing"); return refs.f_models.scrollIntoView({ behavior: "smooth", block: "center" }); }
       if (!nas && !st.term) { setError(refs, "term", "Muddatni tanlang"); return refs.f_term.scrollIntoView({ behavior: "smooth", block: "center" }); }
@@ -3509,8 +3526,8 @@
         mainBusy(false);
         if (!r.ok) return toast(r.error || "Xatolik");
         haptic("success"); setMain(null); app.innerHTML = ""; wantCount = null;
-        app.appendChild(messageScreen("So'rov yuborildi ✅", nas ? "Admin tekshirgach kanalga chiqadi va mos sotuvchilarga xabar boramiz. Yangi mos «Nasiyaga beraman» e'loni chiqsa — bot sizga darhol yozadi." : "Admin tekshirgach kanalga chiqadi va mos mashina egalariga xabar boramiz. Yangi mos «Ijaraga beraman» e'loni chiqsa — bot sizga darhol yozadi.",
-          [h("button", { type: "button", class: "btn", text: "Mening so'rovlarim", onclick: function () { go("/wanted?tab=mine"); } }), h("button", { type: "button", class: "btn secondary", text: "Bozorga qaytish", onclick: function () { go("/"); } })]));
+        app.appendChild(messageScreen("E'lon yuborildi ✅", nas ? "Admin tekshirgach kanalga chiqadi va mos sotuvchilarga xabar boramiz. Yangi mos «Nasiyaga beraman» e'loni chiqsa — bot sizga darhol yozadi." : "Admin tekshirgach kanalga chiqadi va mos mashina egalariga xabar boramiz. Yangi mos «Ijaraga beraman» e'loni chiqsa — bot sizga darhol yozadi.",
+          [h("button", { type: "button", class: "btn", text: "Mening olaman e'lonlarim", onclick: function () { go("/wanted?tab=mine"); } }), h("button", { type: "button", class: "btn secondary", text: "Bozorga qaytish", onclick: function () { go("/"); } })]));
       });
     });
   }
@@ -3519,7 +3536,7 @@
     var box = h("div");
     api("/api/wanted/for-ad/" + ad.id).then(function (r) {
       if (!r.ok || !r.items || !r.items.length) return;
-      box.appendChild(h("h3", { class: "sec-title", text: "🔎 Sizga mos so'rovlar · " + r.items.length }));
+      box.appendChild(h("h3", { class: "sec-title", text: "🔎 Sizning mashinangizni izlayotganlar · " + r.items.length }));
       box.appendChild(h("p", { class: "help", style: "margin:-4px 2px 10px", text: "Bu odamlar aynan shunday mashinani " + (ad.rent ? "ijaraga" : "nasiyaga") + " olmoqchi — qo'ng'iroq qiling." }));
       r.items.slice(0, 5).forEach(function (w) { box.appendChild(wantCard(w)); });
     });
@@ -4983,7 +5000,7 @@
     post: ["E'lon postining o'zida", "Tugmalar, belgilar, holat ramkalari"],
     sotuvchi: ["Sotuvchilarga", "Shaxsiy eslatmalar va narx takliflari"],
     tizim: ["Kanal tizimi va moderatsiya", "Navbat, izohlar, pullik postlar, viloyat kanallari"],
-    sorov: ["🔎 So'rov e'lonlari", "«Ijaraga olaman» va «Nasiyaga olaman»: kanal posti, jamlanma, mos egalarga xabar"],
+    sorov: ["🔎 Olaman e'lonlari", "«Ijaraga olaman» va «Nasiyaga olaman»: kanal posti, jamlanma, mos egalarga xabar"],
   };
   var FEAT_ORDER = ["sorov", "yangi", "kanal", "voqea", "tizim", "post", "sotuvchi"];
   function screenAdminFeatures(m, query) {

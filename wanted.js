@@ -126,7 +126,7 @@ function createWanted(d) {
   function caption(w) {
     const closed = w.status === "closed", expired = w.status === "expired";
     const head = isNas(w) ? `💳 <b>${KIND.nasiya.head}</b>` : `🔎 <b>${KIND.rent.head}</b>`;
-    let c = closed ? `✅ <b>TOPILDI</b> · so'rov yopildi\n` : expired ? `⌛ <b>MUDDATI TUGADI</b>\n` : `${head} · 🟢 Faol so'rov\n`;
+    let c = closed ? `✅ <b>TOPILDI</b> · e'lon yopildi\n` : expired ? `⌛ <b>MUDDATI TUGADI</b>\n` : `${head} · 🟢 Faol e'lon\n`;
     c += `<b>${esc(carLine(w))}</b>\n`;
     const rows = isNas(w)
       ? [`📅 Yili: ${yearsTxt(w)}`, w.fuel ? `⛽ Yoqilg'i: ${w.fuel}` : "", `💵 Boshlang'ich to'lov: ${downTxt(w)}`, `🗓 Oyiga: ${monthlyTxt(w)}`, `⏳ Muddat: ${w.months} oy`]
@@ -137,13 +137,13 @@ function createWanted(d) {
     c += `📍 ${esc(placeTxt(w))}\n`;
     if (!closed && !expired) c += `📞 <code>${esc(phoneFmt(w.phone))}</code>\n`;
     const tags = [KIND[w.kind || "rent"].tag, ...modelsOf(w).slice(0, 2).map(hashTag), hashTag(w.region)].filter(Boolean).join(" ");
-    c += `${tags}\n🆔 So'rov: S${w.id}\n\n⚠️ <i>${isNas(w) ? "Mashinani ko'rmasdan pul o'tkazmang. Nasiya shartnomasini notarius orqali tuzing!" : "Oldindan to'lov qilmang. Ijara shartnomasini tuzing!"}</i>`;
+    c += `${tags}\n🆔 ID: S${w.id}\n\n⚠️ <i>${isNas(w) ? "Mashinani ko'rmasdan pul o'tkazmang. Nasiya shartnomasini notarius orqali tuzing!" : "Oldindan to'lov qilmang. Ijara shartnomasini tuzing!"}</i>`;
     const inv = invite(); if (inv) c += `\n👉 <a href="${inv}">Kanalga obuna bo'lish</a>`;
     return c;
   }
   const channelKb = (w) => (w && isNas(w)
-    ? new InlineKeyboard().url("💳 Nasiyaga beraman — e'lon berish", appLink("new")).row().url("🔎 Men ham so'rov qoldiraman", appLink("want_nas"))
-    : new InlineKeyboard().url("🔑 Mashinam bor — ijaraga beraman", appLink("new")).row().url("🔎 Men ham so'rov qoldiraman", appLink("want_add")));
+    ? new InlineKeyboard().url("💳 Nasiyaga beraman — e'lon berish", appLink("new")).row().url("🔎 Men ham «olaman» e'loni beraman", appLink("want_nas"))
+    : new InlineKeyboard().url("🔑 Mashinam bor — ijaraga beraman", appLink("new")).row().url("🔎 Men ham «olaman» e'loni beraman", appLink("want_add")));
 
   // ---------- 🖼 Kanal kartochkasi (1200×1200, hozirgi e'lon kartochkalari uslubida) ----------
   async function cardJpeg(w) {
@@ -183,7 +183,7 @@ function createWanted(d) {
       <g transform="translate(730,330) scale(1.6)" opacity=".1" fill="#fff"><path d="M18 92 C18 78 30 72 48 70 L92 66 C108 50 128 40 160 38 L206 38 C232 38 250 50 268 66 L300 70 C318 72 326 80 326 92 L326 104 C326 108 322 110 318 110 L26 110 C20 110 18 106 18 100 Z"/><circle cx="78" cy="110" r="22"/><circle cx="262" cy="110" r="22"/></g>
       ${logo}${brand}
       <rect x="${1130 - 300}" y="66" width="300" height="64" rx="32" fill="#ffffff" fill-opacity=".16"/>
-      ${T(1130 - 150, 109, "SO'ROV E'LONI", { size: 28, w: 800, fill: "#fff", a: "middle", ls: 2 })}
+      ${T(1130 - 150, 109, "OLAMAN E'LONI", { size: 28, w: 800, fill: "#fff", a: "middle", ls: 2 })}
       <g transform="translate(70,236) scale(4.2)"><circle cx="9" cy="9" r="6" fill="none" stroke="#f5c242" stroke-width="2.4"/><path d="M13.5 13.5 L21 21" stroke="#f5c242" stroke-width="2.6" stroke-linecap="round"/></g>
       ${T(186, 330, K.l1, { size: isNas(w) ? 112 : 120, w: 800, fill: "#fff", ls: -2 })}
       ${T(70, 470, "OLAMAN", { size: 150, w: 800, fill: "#fff", ls: -3 })}
@@ -203,7 +203,7 @@ function createWanted(d) {
     if (!kindOn(body && body.kind)) return { ok: false, error: "Bo'lim vaqtincha o'chirilgan." };
     const v = validate(body); if (v.error) return { ok: false, error: v.error };
     const [[c]] = await db.execute("SELECT COUNT(*) c FROM wanted WHERE user_id = ? AND created_at >= NOW() - INTERVAL 1 DAY", [user.id]);
-    if (c && c.c >= daily()) return { ok: false, error: `Kuniga ${daily()} ta so'rov qoldirish mumkin — ertaga urinib ko'ring.` };
+    if (c && c.c >= daily()) return { ok: false, error: `Kuniga ${daily()} ta «olaman» e'loni berish mumkin — ertaga urinib ko'ring.` };
     const w = v.w;
     const [ins] = await db.execute("INSERT INTO wanted (kind, user_id, models, any_model, year_from, year_to, fuel, term, purpose, budget, budget_per, license, exp, about, region, district, phone, down, monthly, months, cur, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       [w.kind, user.id, w.models, w.any_model, w.year_from, w.year_to, w.fuel, w.term, w.purpose, w.budget, w.budget_per, w.license, w.exp, w.about, w.region, w.district, w.phone, w.down, w.monthly, w.months, w.cur, w.extra]);
@@ -214,7 +214,7 @@ function createWanted(d) {
   const adminKb = (id) => new InlineKeyboard().text("✅ Tasdiqlash", `wn_ok:${id}`).text("❌ Rad etish", `wn_no:${id}`);
   async function adminNotice(id, user) {
     const w = await getRow(id); if (!w) return;
-    const html = `🔎 <b>Yangi so'rov e'loni</b> · S${id}\n\n${caption({ ...w, status: "active" }).split("\n\n⚠️")[0]}\n\n👤 <a href="tg://user?id=${w.user_id}">${esc((user && user.first_name) || "foydalanuvchi")}</a>`;
+    const html = `🔎 <b>Yangi «olaman» e'loni</b> · S${id}\n\n${caption({ ...w, status: "active" }).split("\n\n⚠️")[0]}\n\n👤 <a href="tg://user?id=${w.user_id}">${esc((user && user.first_name) || "foydalanuvchi")}</a>`;
     try { await bot.api.sendMessage(ADMIN_ID, html, { parse_mode: "HTML", reply_markup: adminKb(id), link_preview_options: { is_disabled: true } }); }
     catch (e) {
       console.error(`🔎 So'rov S${id}: adminga xabar ketmadi:`, e.description || e.message);
@@ -223,7 +223,7 @@ function createWanted(d) {
   }
   async function getRow(id) { const [[r]] = await db.execute("SELECT * FROM wanted WHERE id = ?", [id]); return r || null; }
   const notify = (uid, html, kb) => bot.api.sendMessage(uid, html, { parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...(kb ? { reply_markup: kb } : {}) }).catch(() => {});
-  const ownerKb = (id) => new InlineKeyboard().text("✅ Topdim — yopish", `wn_cl:${id}`).row().url("📋 So'rovlarim", appLink("want_mine"));
+  const ownerKb = (id) => new InlineKeyboard().text("✅ Topdim — yopish", `wn_cl:${id}`).row().url("📋 Olaman e'lonlarim", appLink("want_mine"));
   const postLink = (msgId) => { const ch = String(CHANNEL_ID || ""); return ch.startsWith("@") ? `https://t.me/${ch.slice(1)}/${msgId}` : `https://t.me/c/${ch.replace(/^-100/, "")}/${msgId}`; };
 
   async function approve(id) {
@@ -244,19 +244,19 @@ function createWanted(d) {
       if (msgId) await db.execute("UPDATE wanted SET channel_msg_id = ? WHERE id = ?", [msgId, id]);
     }
     const found = isAutoOn("wanted_match") ? await matchForWanted(row).catch(() => 0) : 0;
-    notify(row.user_id, `✅ <b>So'rovingiz tasdiqlandi!</b>\n\n🔎 ${esc(carLine(row))} · ${esc(row.region)}\n${msgId ? `📢 Kanalda: ${postLink(msgId)}\n` : ""}${found ? `🔑 <b>${found} ta mos ${isNas(row) ? "sotuvchiga" : "ijara egasiga"}</b> xabar yuborildi — sizga qo'ng'iroq qilishadi.\n` : ""}\nYangi mos «${isNas(row) ? "Nasiyaga beraman" : "Ijaraga beraman"}» e'loni chiqsa, darhol xabar beramiz. So'rov ${days()} kundan keyin o'zi yopiladi. Mashina topsangiz — pastdagi tugmani bosing.`, ownerKb(id));
+    notify(row.user_id, `✅ <b>«Olaman» e'loningiz kanalga chiqdi!</b>\n\n🔎 ${esc(carLine(row))} · ${esc(row.region)}\n${msgId ? `📢 Kanalda: ${postLink(msgId)}\n` : ""}${found ? `🔑 <b>${found} ta mos ${isNas(row) ? "sotuvchiga" : "ijara egasiga"}</b> xabar yuborildi — sizga qo'ng'iroq qilishadi.\n` : ""}\nYangi mos «${isNas(row) ? "Nasiyaga beraman" : "Ijaraga beraman"}» e'loni chiqsa, darhol xabar beramiz. E'lon ${days()} kundan keyin o'zi yopiladi. Mashina topsangiz — pastdagi tugmani bosing.`, ownerKb(id));
     return { ok: true, msgId, matched: found };
   }
   async function reject(id, reason) {
     const w = await getRow(id);
     if (!w || w.status !== "pending") return { ok: false, error: "Allaqachon ko'rib chiqilgan." };
     await db.execute("UPDATE wanted SET status = 'rejected', reject_reason = ? WHERE id = ?", [clean(reason, 200) || null, id]);
-    notify(w.user_id, `❌ So'rovingiz (S${id}) qabul qilinmadi.${reason ? `\nSabab: ${esc(reason)}` : ""}\n\nMa'lumotni to'g'rilab qayta yuborishingiz mumkin.`);
+    notify(w.user_id, `❌ «Olaman» e'loningiz (S${id}) qabul qilinmadi.${reason ? `\nSabab: ${esc(reason)}` : ""}\n\nMa'lumotni to'g'rilab qayta yuborishingiz mumkin.`);
     return { ok: true };
   }
   async function refreshPost(w) {
     if (!w.channel_msg_id || !CHANNEL_ID) return;
-    const markup = w.status === "active" ? channelKb(w) : new InlineKeyboard().url("🔎 So'rov qoldirish", appLink("want_add"));
+    const markup = w.status === "active" ? channelKb(w) : new InlineKeyboard().url("🔎 «Olaman» e'loni berish", appLink("want_add"));
     await bot.api.editMessageCaption(CHANNEL_ID, Number(w.channel_msg_id), { caption: caption(w), parse_mode: "HTML", reply_markup: markup })
       .catch(() => bot.api.editMessageText(CHANNEL_ID, Number(w.channel_msg_id), caption(w), { parse_mode: "HTML", reply_markup: markup, link_preview_options: { is_disabled: true } }).catch(() => {}));
   }
@@ -324,7 +324,7 @@ function createWanted(d) {
       if (!(await hit(w.id, ad.id))) continue;
       n++;
       await db.execute("UPDATE wanted SET matches = matches + 1 WHERE id = ?", [w.id]).catch(() => {});
-      notify(w.user_id, `${k === "nasiya" ? "💳 <b>Siz izlagan mashina nasiyaga chiqdi!</b>" : "🔑 <b>Siz izlagan mashina ijaraga chiqdi!</b>"}\n\n<b>${esc(ad.carDetails)}${ad.year ? ", " + esc(ad.year) : ""}</b> · ${esc(ad.region)}\nSo'rovingiz: ${esc(carLine(w))} (S${w.id})`, new InlineKeyboard().url("👀 E'lonni ko'rish", appLink("ad_" + ad.id)).row().text("✅ Topdim — so'rovni yopish", `wn_cl:${w.id}`));
+      notify(w.user_id, `${k === "nasiya" ? "💳 <b>Siz izlagan mashina nasiyaga chiqdi!</b>" : "🔑 <b>Siz izlagan mashina ijaraga chiqdi!</b>"}\n\n<b>${esc(ad.carDetails)}${ad.year ? ", " + esc(ad.year) : ""}</b> · ${esc(ad.region)}\nE'loningiz: ${esc(carLine(w))} (S${w.id})`, new InlineKeyboard().url("👀 E'lonni ko'rish", appLink("ad_" + ad.id)).row().text("✅ Topdim — e'lonni yopish", `wn_cl:${w.id}`));
     }
     return n;
   }
@@ -368,21 +368,21 @@ function createWanted(d) {
   });
   bot.callbackQuery(/^wn_cl:(\d+)$/, async (ctx) => {
     const r = await close(Number(ctx.match[1]), ctx.from, ctx.from.id === ADMIN_ID);
-    await ctx.answerCallbackQuery({ text: r.ok ? "✅ So'rov yopildi. Omad!" : r.error }).catch(() => {});
-    if (r.ok) await ctx.editMessageReplyMarkup({ reply_markup: new InlineKeyboard().text("✅ So'rov yopilgan", "noop") }).catch(() => {});
+    await ctx.answerCallbackQuery({ text: r.ok ? "✅ E'lon yopildi. Omad!" : r.error }).catch(() => {});
+    if (r.ok) await ctx.editMessageReplyMarkup({ reply_markup: new InlineKeyboard().text("✅ E'lon yopilgan", "noop") }).catch(() => {});
   });
   bot.command(["olaman", "ijaraga_olaman"], async (ctx) => {
     if (!on()) return ctx.reply("Bu bo'lim hozircha yopiq.").catch(() => {});
-    await ctx.reply("🔎 <b>Ijaraga mashina kerakmi?</b>\n\nQanday mashina, qancha muddatga va qancha byudjet bilan kerakligini yozing — kanalga chiqaramiz va mos mashina egalariga o'zimiz xabar beramiz.", { parse_mode: "HTML", reply_markup: new InlineKeyboard().url("📝 So'rov qoldirish", appLink("want_add")).row().url("📋 Faol so'rovlar", appLink("want")) }).catch(() => {});
+    await ctx.reply("🔎 <b>Ijaraga mashina kerakmi?</b>\n\nQanday mashina, qancha muddatga va qancha byudjet bilan kerakligini yozing — kanalga chiqaramiz va mos mashina egalariga o'zimiz xabar beramiz.", { parse_mode: "HTML", reply_markup: new InlineKeyboard().url("📝 E'lon berish", appLink("want_add")).row().url("📋 Olaman e'lonlari", appLink("want")) }).catch(() => {});
   });
   bot.command(["nasiyaga_olaman"], async (ctx) => {
     if (!nasOn()) return ctx.reply("Bu bo'lim hozircha yopiq.").catch(() => {});
-    await ctx.reply("💳 <b>Mashinani nasiyaga olmoqchimisiz?</b>\n\nQanday mashina, qancha boshlang'ich to'lov va oyiga qancha to'lay olishingizni yozing — kanalga chiqaramiz va mos sotuvchilarga o'zimiz xabar beramiz.", { parse_mode: "HTML", reply_markup: new InlineKeyboard().url("📝 So'rov qoldirish", appLink("want_nas")).row().url("📋 Faol so'rovlar", appLink("want")) }).catch(() => {});
+    await ctx.reply("💳 <b>Mashinani nasiyaga olmoqchimisiz?</b>\n\nQanday mashina, qancha boshlang'ich to'lov va oyiga qancha to'lay olishingizni yozing — kanalga chiqaramiz va mos sotuvchilarga o'zimiz xabar beramiz.", { parse_mode: "HTML", reply_markup: new InlineKeyboard().url("📝 E'lon berish", appLink("want_nas")).row().url("📋 Olaman e'lonlari", appLink("want")) }).catch(() => {});
   });
   bot.command(["sorovlar"], async (ctx) => {
     if (ctx.from.id !== ADMIN_ID) return;
     const [rows] = await db.execute("SELECT id FROM wanted WHERE status = 'pending' ORDER BY id LIMIT 10");
-    if (!rows.length) return ctx.reply("🔎 Kutayotgan so'rov e'lonlari yo'q.").catch(() => {});
+    if (!rows.length) return ctx.reply("🔎 Kutayotgan «olaman» e'lonlari yo'q.").catch(() => {});
     for (const r of rows) await adminNotice(r.id, null);
   });
 
@@ -393,7 +393,7 @@ function createWanted(d) {
       for (const w of ex) {
         await db.execute("UPDATE wanted SET status = 'expired' WHERE id = ?", [w.id]);
         await refreshPost({ ...w, status: "expired" });
-        notify(w.user_id, `⌛ So'rovingiz (S${w.id} · ${esc(carLine(w))}) muddati tugadi.\n\nHali ham kerak bo'lsa — yangisini qoldiring.`, new InlineKeyboard().url("🔎 Qayta so'rov qoldirish", appLink("want_add")));
+        notify(w.user_id, `⌛ «Olaman» e'loningiz (S${w.id} · ${esc(carLine(w))}) muddati tugadi.\n\nHali ham kerak bo'lsa — yangisini qoldiring.`, new InlineKeyboard().url("🔎 Qayta e'lon berish", appLink("want_add")));
       }
       if (on() && isAutoOn("wanted_digest") && CHANNEL_ID) {
         const now = new Date(Date.now() + 5 * 3600e3); // Toshkent vaqti
@@ -403,7 +403,7 @@ function createWanted(d) {
           const [rows] = await db.execute("SELECT * FROM wanted WHERE status = 'active' AND approved_at >= NOW() - INTERVAL 1 DAY ORDER BY region, id LIMIT 20");
           if (rows.length) {
             const lines = rows.map((w, i) => `${i + 1}. ${isNas(w) ? "💳" : "🔑"} <b>${esc(carLine(w))}</b> · ${esc(w.region)}\n    ${isNas(w) ? `💵 ${esc(downTxt(w))} · 🗓 ${esc(monthlyTxt(w))} · ${w.months} oy` : `⏳ ${esc((TERMS[w.term] || "").replace(/ \(.*\)$/, ""))} · 💰 ${esc(shortBudget(w))}`} · 📞 <code>${esc(phoneFmt(w.phone))}</code>`);
-            const html = `🔎 <b>Bugun ijaraga va nasiyaga olmoqchilar</b> · ${rows.length} ta so'rov\n\n🔑 — ijaraga, 💳 — nasiyaga\n\n${lines.join("\n")}\n\nMashinangiz bo'lsa — qo'ng'iroq qiling yoki e'lon bering.\n#ijaraga_olaman #nasiyaga_olaman`;
+            const html = `🔎 <b>Bugun ijaraga va nasiyaga olmoqchilar</b> · ${rows.length} ta e'lon\n\n🔑 — ijaraga, 💳 — nasiyaga\n\n${lines.join("\n")}\n\nMashinangiz bo'lsa — qo'ng'iroq qiling yoki e'lon bering.\n#ijaraga_olaman #nasiyaga_olaman`;
             await bot.api.sendMessage(CHANNEL_ID, html, { parse_mode: "HTML", reply_markup: channelKb(), link_preview_options: { is_disabled: true } }).catch((e) => console.error("🔎 jamlanma:", e.description || e.message));
           }
         }

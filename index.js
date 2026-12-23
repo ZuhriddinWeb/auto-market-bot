@@ -474,7 +474,7 @@ async function loadBotSettings() {
 }
 // Avto-xabar yoqilganmi? (sukut bo'yicha — yoqilgan, ya'ni avvalgidek ishlaydi)
 // Sukut bo'yicha O'CHIQ turadiganlari (admin o'zi yoqmaguncha): kanal postidagi qo'shimcha tugmalar
-const AUTO_DEFAULT_OFF = new Set(["wanted", "wanted_digest", "ui_v2", "rent_digest", "share_btn", "btn_admin", "views_nudge", "top3_classic", ...require("./kanal").FEATURES.filter((f) => f.key !== "adm_warn").map((f) => f.key)]);
+const AUTO_DEFAULT_OFF = new Set(["wanted_digest", "ui_v2", "rent_digest", "share_btn", "btn_admin", "views_nudge", "top3_classic", ...require("./kanal").FEATURES.filter((f) => f.key !== "adm_warn").map((f) => f.key)]);
 function isAutoOn(key) {
   const v = botSettings.get(`auto:${key}`);
   if (v === undefined) return !AUTO_DEFAULT_OFF.has(key);
@@ -3067,12 +3067,12 @@ const AUTO_GROUPS = [
   ["yangi", "🆕 <b>Kanal — yangi postlar</b>"],
   ["tizim", "⚙️ <b>Kanal tizimi va moderatsiya</b>"],
   ["xizmat", "🛠 <b>Avto xizmatlar</b>"],
-  ["sorov", "🔎 <b>So'rov e'lonlari (Ijaraga olaman)</b>"],
+  ["sorov", "🔎 <b>«Olaman» e'lonlari (ijaraga / nasiyaga olaman)</b>"],
 ];
 // Bot xabari 4096 belgidan oshmasligi uchun bo'limlar sahifalarga bo'lingan
 // Har sahifa Telegram'ning 4096 belgilik chegarasiga sig'ishi kerak — imkoniyat ko'paysa, yangi sahifa qo'shiladi
 const AUTO_PAGES = [["kanal", "voqea"], ["post", "sotuvchi"], ["yangi"], ["tizim"], ["xizmat"], ["sorov"]];
-const AUTO_PAGE_NAMES = ["📢 Kanal", "📝 Post", "🆕 Yangi", "⚙️ Tizim", "🛠 Xizmat", "🔎 So'rov"];
+const AUTO_PAGE_NAMES = ["📢 Kanal", "📝 Post", "🆕 Yangi", "⚙️ Tizim", "🛠 Xizmat", "🔎 Olaman"];
 let autoPage = 0;
 function autoPostsView() {
   let text = "⏰ <b>AVTO-XABARLAR</b>\n\nBot o'zi yuboradigan xabarlar. Tugmani bossangiz — yoqiladi yoki o'chadi. " +
@@ -3216,11 +3216,11 @@ AUTO_POSTS.push({ key: "svc_home_row", group: "xizmat", btn: "A · Bosh oyna: xi
 AUTO_POSTS.push({ key: "svc_home_feed", group: "xizmat", btn: "C · E'lonlar orasida xizmat kartasi", title: "🔍 E'lonlar orasida «Mashina olishdan oldin tekshirtiring» kartasi va e'lon sahifasida «Bu mashina uchun xizmatlar»", when: "Bozor va e'lon sahifasida" });
 AUTO_POSTS.push({ key: "svc_home_banner", group: "xizmat", btn: "B · Bosh oyna: banner", title: "📣 Bosh oynada «Asakada N ta avto xizmat» banneri (yopsa — 3 kun chiqmaydi). Muddati: ilova → Admin → Avto xizmatlar", when: "Bosh oynada, belgilangan muddatgacha" });
 // 🔎 So'rov e'lonlari — «Ijaraga olaman» (wanted.js)
-AUTO_POSTS.push({ key: "wanted", group: "sorov", btn: "Ijaraga olaman (so'rov e'lonlari)", title: "🔎 Odamlar qanday mashina, qancha muddatga va byudjet bilan kerakligini yozadi → admin tasdiqlaydi. Ilovada «So'rovlar» bo'limi, botda /olaman", when: "ariza kelganda" });
+AUTO_POSTS.push({ key: "wanted", group: "sorov", btn: "«Olaman» e'lonlari (ijaraga olaman)", title: "🔎 Odamlar o'zi e'lon beradi: qanday mashina, qancha muddatga va byudjet bilan kerak → admin tasdiqlaydi → kanalga chiqadi. Ilovada «E'lon berish → Olaman», botda /olaman", when: "ariza kelganda" });
 AUTO_POSTS.push({ key: "wanted_nasiya", group: "sorov", btn: "Nasiyaga olaman", title: "💳 «Nasiyaga olaman» so'rovi: qanday mashina, boshlang'ich to'lov, oyiga qancha va necha oyga. Mos «Nasiyaga beraman» sotuvchilariga xabar boradi (asosiy «Ijaraga olaman» o'chiq bo'lsa ishlamaydi)", when: "ariza kelganda" });
-AUTO_POSTS.push({ key: "wanted_post", group: "sorov", btn: "So'rov — kanalga alohida post", title: "🖼 Har tasdiqlangan so'rov kanalga kartochka-rasm bilan chiqadi (e'lonlar uslubida). Topilganda «TOPILDI», muddati o'tganda «MUDDATI TUGADI» deb yangilanadi", when: "tasdiqlanganda" });
-AUTO_POSTS.push({ key: "wanted_digest", group: "sorov", btn: "So'rov — kunlik jamlanma", title: "📋 Kanalga kuniga bir marta (20:00) «Bugun ijaraga olmoqchilar» ro'yxati", when: "har kuni 20:00" });
-AUTO_POSTS.push({ key: "wanted_match", group: "sorov", btn: "So'rov ↔ e'lon egalari moslashtirish", title: "🔑 So'rov tasdiqlansa — shu viloyatdagi mos «Ijaraga / Nasiyaga beraman» egalariga xabar; yangi shunday e'lon chiqsa — mos so'rov egalariga xabar", when: "tasdiqlanganda / ijara e'loni chiqqanda" });
+AUTO_POSTS.push({ key: "wanted_post", group: "sorov", btn: "Olaman e'loni — kanalga alohida post", title: "🖼 Har tasdiqlangan so'rov kanalga kartochka-rasm bilan chiqadi (e'lonlar uslubida). Topilganda «TOPILDI», muddati o'tganda «MUDDATI TUGADI» deb yangilanadi", when: "tasdiqlanganda" });
+AUTO_POSTS.push({ key: "wanted_digest", group: "sorov", btn: "Olaman e'lonlari — kunlik jamlanma", title: "📋 Kanalga kuniga bir marta (20:00) «Bugun ijaraga olmoqchilar» ro'yxati", when: "har kuni 20:00" });
+AUTO_POSTS.push({ key: "wanted_match", group: "sorov", btn: "Olaman ↔ beraman e'lonlari moslashtirish", title: "🔑 So'rov tasdiqlansa — shu viloyatdagi mos «Ijaraga / Nasiyaga beraman» egalariga xabar; yangi shunday e'lon chiqsa — mos so'rov egalariga xabar", when: "tasdiqlanganda / ijara e'loni chiqqanda" });
 AUTO_POSTS.push({ key: "ui_v2", group: "tizim", btn: "Yangi dizayn (ilova)", title: "🖌 Mini App yangi ko'rinishda: ko'k sarlavha, yangi kartalar va pastki menyu. O'chirilsa — klassik (hozirgi) dizayn", when: "ilova ochilganda" });
 AUTO_POSTS.push({ key: "admin_ad_edit", group: "tizim", btn: "Admin e'lonni tuzatishi", title: "✏️ Admin e'lon ma'lumotini o'zi tuzatadi (yil, probeg, kraska, rang, narx, viloyat…): Moderatsiyada kutayotganlarini tasdiqlashdan oldin, kanaldagilarini e'lon sahifasidan (kanal posti ham yangilanadi). Xohlasa sotuvchiga nima o'zgargani yuboriladi", when: "Moderatsiya va e'lon sahifasi" });
 AUTO_POSTS.push({ key: "app_push", group: "tizim", btn: "Android ilova: push", title: "🔔 Bot yuboradigan shaxsiy xabarlar (e'lon tasdiqlandi, narx tushdi, bron…) Android ilovaga push bo'lib ham boradi. Kerak: Railway'da FCM_SERVICE_ACCOUNT", when: "Foydalanuvchi 2 daqiqa ichida botda bo'lmasa" });
