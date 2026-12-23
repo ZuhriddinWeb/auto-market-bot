@@ -111,7 +111,12 @@ function createWanted(d) {
 
   // ---------- Matn bo'laklari ----------
   const modelsOf = (w) => (Number(w.any_model) ? [] : String(w.models || "").split(",").map((s) => s.trim()).filter(Boolean));
-  const carLine = (w) => (Number(w.any_model) ? "Istalgan mashina" : modelsOf(w).join(" yoki "));
+  // «Chevrolet Cobalt, Chevrolet Gentra» → «Chevrolet Cobalt yoki Gentra» (bir xil marka takrorlanmaydi)
+  const carLine = (w) => {
+    if (Number(w.any_model)) return "Istalgan mashina";
+    let prev = "";
+    return modelsOf(w).map((m, i) => { const b = m.split(" ")[0]; const out = i && b === prev && m.includes(" ") ? m.slice(b.length + 1) : m; prev = b; return out; }).join(" yoki ");
+  };
   const yearsTxt = (w) => (w.year_from && w.year_to ? `${w.year_from}–${w.year_to}` : w.year_from ? `${w.year_from} dan` : w.year_to ? `${w.year_to} gacha` : "Farqi yo'q");
   const budgetTxt = (w) => (Number(w.budget) ? `${sp(w.budget)} so'm / ${PER[w.budget_per] || "kun"}` : "Kelishiladi");
   const shortBudget = (w) => { const n = Number(w.budget); if (!n) return "Kelishiladi"; const t = n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0).replace(".", ",")} mln` : `${Math.round(n / 1000)} ming`; return `${t}/${PER[w.budget_per] || "kun"}`; };
@@ -288,7 +293,13 @@ function createWanted(d) {
     if (y && w.year_to && y > Number(w.year_to)) return false;
     if (Number(w.any_model)) return true;
     const car = String(ad.carDetails || "").toLowerCase();
-    return modelsOf(w).some((m) => { const k = m.toLowerCase().replace(/^(chevrolet|kia|hyundai|byd|toyota|lada|daewoo)\s+/, ""); return k.length >= 2 && car.includes(k); });
+    // «Chevrolet Cobalt» → e'londa «cobalt» bo'lsa yetadi; faqat «Chevrolet» (istalgan model) → marka bo'yicha
+    return modelsOf(w).some((m) => {
+      const k = m.toLowerCase().trim(); if (k.length < 2) return false;
+      if (car.includes(k)) return true;
+      const rest = k.split(/\s+/).slice(1).join(" ");
+      return rest.length >= 2 && car.includes(rest);
+    });
   }
   async function hit(wid, adId) {
     const [r] = await db.execute("INSERT IGNORE INTO wanted_hits (wanted_id, ad_id) VALUES (?, ?)", [wid, adId]);

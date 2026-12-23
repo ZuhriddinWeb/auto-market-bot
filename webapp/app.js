@@ -3472,19 +3472,48 @@
     app.appendChild(beramanSeg());
     var olR = olamanSeg(kind); if (olR) app.appendChild(olR);
     var yNow = new Date().getFullYear(), years = []; for (var y = yNow + 1; y >= 1995; y--) years.push(String(y));
-    var modelChips = chipGroup("lbl-models", function () { return [{ id: "*", name: "Farqi yo'q", dashed: true }].concat(WANT_POP.map(function (x) { return { id: x, name: x }; })); },
-      function (x) { return x.id === "*" ? st.any : st.models.indexOf(x.id) >= 0; },
-      function (x) {
-        if (x.id === "*") { st.any = !st.any; if (st.any) st.models = []; return; }
-        st.any = false; var k = st.models.indexOf(x.id);
-        if (k >= 0) st.models.splice(k, 1); else if (st.models.length >= 3) toast("Ko'pi bilan 3 ta model"); else st.models.push(x.id);
-      });
+    // 🚗 Marka → model (e'lon berishdagi bilan bir xil katalog). 1–3 ta tanlanadi; markaning o'zi ham bo'ladi («Chevrolet — istalgan model»)
+    var pick = { brandId: null };
+    var picked = h("div", { class: "wn-picked" }), brandBox = h("div"), modelBox = h("div");
+    function drawPicked() {
+      picked.innerHTML = "";
+      if (st.any) return picked.appendChild(h("span", { class: "chip on-pick", text: "Istalgan mashina ✕", onclick: function () { st.any = false; drawPicked(); drawBrands(); } }));
+      st.models.forEach(function (m, i) { picked.appendChild(h("button", { type: "button", class: "chip on-pick", onclick: function () { st.models.splice(i, 1); drawPicked(); drawModels(); } }, [m + " ✕"])); });
+      if (!st.models.length) picked.appendChild(h("span", { class: "help", style: "margin:0", text: "Marka, keyin modelni tanlang (3 tagacha). Hammasi bo'laversa — «Farqi yo'q»." }));
+    }
+    function addModel(name) {
+      if (st.models.indexOf(name) >= 0) { st.models.splice(st.models.indexOf(name), 1); }
+      else if (st.models.length >= 3) { toast("Ko'pi bilan 3 ta"); return; }
+      else { st.models.push(name); st.any = false; }
+      setError(refs, "models", ""); drawPicked();
+    }
+    function drawBrands() {
+      brandBox.innerHTML = "";
+      brandBox.appendChild(chipGroup(null, function () { return [{ id: -2, name: "Farqi yo'q", dashed: true }].concat(brandsFor(catsOn() ? "car" : "")).concat([{ id: 0, name: "Boshqa marka", dashed: true }]); },
+        function (b) { return b.id === -2 ? st.any : pick.brandId === b.id; },
+        function (b) {
+          if (b.id === -2) { st.any = !st.any; if (st.any) { st.models = []; pick.brandId = null; } setError(refs, "models", ""); drawPicked(); drawModels(); return; }
+          st.any = false; pick.brandId = pick.brandId === b.id ? null : b.id; drawPicked(); drawModels();
+        }, { collapse: 9 }));
+    }
+    function drawModels() {
+      modelBox.innerHTML = "";
+      if (pick.brandId === null || st.any) return;
+      if (pick.brandId === 0) { modelBox.appendChild(h("div", { class: "wn-sub" }, [h("span", { class: "label", text: "Marka va model" }), textInput(st, "other", { maxlength: "40", placeholder: "Masalan: Changan UNI-V" })])); return; }
+      var b = brandById(pick.brandId); if (!b) return;
+      var any = b.name;
+      modelBox.appendChild(h("div", { class: "wn-sub" }, [h("span", { class: "label", text: b.name + " — model" }), chipGroup(null, function () {
+        return [{ id: "*", name: "Istalgan " + b.name, dashed: true }].concat(b.models.filter(function (m) { return !catsOn() || (m.category || "car") === "car"; }).map(function (m) { return { id: m.id, name: m.name }; }));
+      }, function (x) { return st.models.indexOf(x.id === "*" ? any : b.name + " " + x.name) >= 0; }, function (x) { addModel(x.id === "*" ? any : b.name + " " + x.name); }, { collapse: 12 })]));
+    }
+    var modelChips = h("div", null, [picked, h("div", { class: "wn-sub" }, [h("span", { class: "label", text: "Marka" }), brandBox]), modelBox]);
+    drawPicked(); drawBrands();
     var dist = districtField(st, "Tuman / shahar (ixtiyoriy)");
     var perSeg = h("div", { class: "deal-seg wn-per" });
     function drawPer() { perSeg.innerHTML = ""; [["day", "kuniga"], ["month", "oyiga"]].forEach(function (p) { perSeg.appendChild(h("button", { type: "button", class: "seg-b" + (st.budgetPer === p[0] ? " on" : ""), text: p[1], onclick: function () { st.budgetPer = p[0]; drawPer(); } })); }); }
     drawPer();
     app.appendChild(h("div", { class: "group" }, [
-      field(refs, "models", "Qanday mashina kerak? (1–3 ta)", h("div", null, [modelChips, textInput(st, "other", { maxlength: "60", placeholder: "Boshqa model (masalan: Kia K5)", style: "margin-top:8px" })])),
+      field(refs, "models", "Qanday mashina kerak? (1–3 ta)", modelChips),
       field(refs, "years", "Yili", h("div", { class: "row2" }, [selectBox(st, "yearFrom", years, "dan"), selectBox(st, "yearTo", years, "gacha")])),
       field(refs, "fuel", "Yoqilg'i", chipGroup(null, function () { return WANT_FUELS.map(function (x) { return { id: x, name: x }; }); }, function (x) { return st.fuel === x.id; }, function (x) { st.fuel = st.fuel === x.id ? "" : x.id; }, { collapse: 5 })),
     ]));
@@ -3516,7 +3545,7 @@
       field(refs, "phone", "Telefon", textInput(st, "phone", { type: "tel", inputmode: "tel", maxlength: "40", placeholder: "90 123 45 67" }), nas ? "Sotuvchilar shu raqamga qo'ng'iroq qiladi." : "Mashina egalari shu raqamga qo'ng'iroq qiladi."),
     ]));
     setMain("E'lonni yuborish", function () {
-      var models = st.models.slice(); if (st.other.trim()) models.push(st.other.trim());
+      var models = st.models.slice(); if (pick.brandId === 0 && st.other.trim() && models.length < 3) models.push(st.other.trim());
       if (!st.any && !models.length) { setError(refs, "models", "Model tanlang yoki «Farqi yo'q» ni bosing"); return refs.f_models.scrollIntoView({ behavior: "smooth", block: "center" }); }
       if (!nas && !st.term) { setError(refs, "term", "Muddatni tanlang"); return refs.f_term.scrollIntoView({ behavior: "smooth", block: "center" }); }
       if (nas && !st.months) { setError(refs, "months", "Necha oyga kerakligini tanlang"); return refs.f_months.scrollIntoView({ behavior: "smooth", block: "center" }); }
