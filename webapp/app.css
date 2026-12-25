@@ -1828,3 +1828,32 @@ a.ap-mini { text-decoration: none; display: inline-flex; align-items: center; }
 .kind-pick .deal-seg .seg-b.on, .kind-pick .deal-seg .seg-b.on.nas, .kind-pick .deal-seg .seg-b.on:last-child { background: var(--accent); border-color: var(--accent); color: #fff; }
 .kind-pick .kb-1, .kind-pick .kb-2 { white-space: nowrap; }
 .kind-pick + .kind-pick { margin-top: 14px; }
+/* 📤 Ulashish */
+.shr-pg { display: grid; gap: 8px; }
+.shr-h { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; } .shr-h span { font-weight: 700; }
+.shr-bar { height: 10px; border-radius: 6px; background: var(--line); overflow: hidden; } .shr-bar i { display: block; height: 100%; border-radius: 6px; background: var(--brand); }
+.shr-box { padding: 14px 16px; display: grid; gap: 10px; } .shr-box .help { margin: 0; }
+.shr-row { padding: 4px 14px 14px; display: grid; gap: 10px; }
+.shv-list { display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; margin: 12px -16px 0; padding: 2px 16px 6px; scroll-snap-type: x proximity; }
+.shv-list.off { opacity: .45; }
+.shv { flex: 0 0 min(66vw, 260px); scroll-snap-align: center; border: 2px solid var(--line); border-radius: 16px; padding: 10px; display: grid; gap: 10px; }
+.shv.on { border-color: var(--brand); }
+.shv-h { display: flex; align-items: center; gap: 8px; font-size: 14px; } .shv-h i { font-style: normal; font-weight: 800; background: var(--brand); color: #fff; border-radius: 8px; padding: 4px 8px; }
+.shv-a { display: grid; gap: 4px; } .shv-a .btn { width: 100%; }
+.tgp { background: #0f1a26; border-radius: 12px; padding: 10px; color: #fff; font-size: 13px; line-height: 1.4; }
+.tgm { background: #1f2c3a; border-radius: 12px 12px 12px 4px; overflow: hidden; } .tgm img { display: block; width: 100%; height: auto; }
+.tgm-t { padding: 9px 11px; white-space: pre-line; overflow-wrap: anywhere; } .tgm-t u { color: #6cb4f5; text-decoration: none; } .tgm-t i { color: #93a5b8; }
+.tgk { display: grid; gap: 4px; margin-top: 4px; } .tgk span { background: #2c3e52; border-radius: 8px; padding: 8px 6px; text-align: center; font-weight: 600; }
+.tga { margin-top: 10px; background: var(--surface); color: var(--ink); border-radius: 12px; padding: 10px 11px; display: grid; gap: 8px; } .tga small { color: var(--ink-3); }
+.ap-stepper .input.shn { width: 62px; min-height: 36px; padding: 6px 4px; text-align: center; font-weight: 700; } .ap-stepper small { min-width: 34px; color: var(--ink-3); } .ap-step > span { flex: 1; min-width: 0; }
+.ap-stepper .ap-mini { min-width: 36px; min-height: 36px; justify-content: center; font-size: 16px; }
+.ap-card .shv-hint { margin: 14px 0 -4px; }
+.pst { display: grid; gap: 16px; margin-top: 12px; } .pst-i { display: grid; gap: 8px; } .pst-i img { width: 100%; height: auto; display: block; border-radius: 8px; box-shadow: 0 0 0 1px var(--line); } .pst-sk { height: 220px; border-radius: 8px; background: var(--surface-2); }
+/* 🎴 Kartalar */
+.card-prev { display: block; width: 100%; max-width: 420px; height: auto; margin: 0 auto 14px; border-radius: 14px; box-shadow: 0 0 0 1px var(--line); }
+.cmp-strip { margin-bottom: 14px; }
+.cmp-n { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; font-weight: 800; font-size: 15px; color: #fff; align-self: center; }
+.my-row[aria-checked="true"] .cmp-n { background: var(--brand); border-color: var(--brand); }
+.cmp-c { padding: 12px 14px 14px; display: grid; gap: 10px; margin-bottom: 12px; } .cmp-c .my-row { padding: 0; }
+.cmp-bar { position: relative; height: 30px; border-radius: 9px; background: var(--surface-2); overflow: hidden; } .cmp-bar i { position: absolute; inset: 0 auto 0 0; background: var(--brand-soft); } .cmp-bar span { position: relative; display: block; padding: 0 10px; font-size: 13.5px; font-weight: 600; line-height: 30px; }
+.gr-ph { display: flex; align-items: center; gap: 12px; } .gr-ph img { width: 96px; height: 72px; object-fit: cover; border-radius: 10px; }

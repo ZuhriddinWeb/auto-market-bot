@@ -778,8 +778,15 @@ function startWebApp(deps) {
       // Qayerdan kelgani (kanal postidagi tugma) — reklama samarasini ko'rish uchun
       const src = String(url.searchParams.get("src") || "");
       let from = "";
-      const adSrc = src.match(/^ad_(\d{1,10})$/);
-      if (adSrc) from = ` — kanaldagi #${adSrc[1]} e'lon tugmasidan`;
+      const cdSrc = src.match(/^(cmp|gr|ev)_(\d{1,10})$/);
+      if (cdSrc && deps.share) deps.share.social.hit(Number(cdSrc[2]), user.id).catch(() => {}); // 🎴 kartadagi tugmadan
+      const adSrc = src.match(/^ad_(\d{1,10})$/), shSrc = src.match(/^sh_(\d{1,10})$/), qrSrc = src.match(/^qr_(\d{1,10})$/);
+      if (qrSrc && deps.share) deps.share.qrHit(Number(qrSrc[1]), user.id).catch((e) => console.error("🖨 QR hisob:", e.message)); // 🖨 oynadagi QR
+      if (shSrc && deps.share) deps.share.hit(Number(shSrc[1]), user.id).catch((e) => console.error("📤 hisob:", e.message)); // 📤 sotuvchi ulashgan havola
+      if (cdSrc) from = ` — do'sti yuborgan kartadan (${{ cmp: "Qaysi birini olay?", gr: "Muborak", ev: "Baholash" }[cdSrc[1]]})`;
+      else if (qrSrc) from = ` — mashina oynasidagi QR koddan (#${qrSrc[1]})`;
+      else if (shSrc) from = ` — sotuvchi ulashgan #${shSrc[1]} e'lon havolasidan`;
+      else if (adSrc) from = ` — kanaldagi #${adSrc[1]} e'lon tugmasidan`;
       else if (src === "new") from = " — kanaldagi «E'lon berish» tugmasidan";
       else if (src === "evaluate") from = " — kanaldagi «Baholash» tugmasidan";
       logLine(user, (subscribed ? "Ilovani ochdi" : "Ilovani ochdi (kanalga obuna emas)") + from, `open:${from ? src : ""}`, 60 * 1000);
@@ -1067,10 +1074,11 @@ function startWebApp(deps) {
     }
     const offersMap = deps.offers && ids.length ? await deps.offers.pendingCounts(ids) : new Map();
     const statsOf = (r) => r.status === "pending" ? null : { views: Number(r.views) || 0, today: today.get(Number(r.id)) || 0, contacts: Number(r.contacts) || 0, saves: savesMap.get(Number(r.id)) || 0, offers: offersMap.get(Number(r.id)) || 0 };
+    const shareMap = deps.share ? await deps.share.forAds(rows.filter(r => r.status === "active").map(r => Number(r.id))).catch(() => new Map()) : new Map();
     logLine(user, `Mening e'lonlarimni ochdi (${rows.length} ta)`, "my");
     sendJson(res, 200, {
       ok: true, freeUps: u?.free_ups || 0,
-      items: rows.map(r => ({ ...card(r, badges, null), editPending: editing.has(Number(r.id)), queued: !!r._queued, votes: votes.get(Number(r.id)) || null, stats: statsOf(r) })),
+      items: rows.map(r => ({ ...card(r, badges, null), editPending: editing.has(Number(r.id)), queued: !!r._queued, votes: votes.get(Number(r.id)) || null, stats: statsOf(r), share: shareMap.get(Number(r.id)) || null })),
     });
   }
 
@@ -1146,7 +1154,7 @@ function startWebApp(deps) {
       }
       if (action === "up") {
         const out = await useFreeUp({ adId, userId: user.id });
-        if (out.ok) logLine(user, `Bepul UP ishlatdi (ID: ${adId})`);
+        if (out.ok) { logLine(user, `Bepul UP ishlatdi (ID: ${adId})`); if (deps.share && out.ad) deps.share.onUp(out.ad, out.channelMsgId).catch(() => {}); }
         return out.ok ? { ok: true, freeUpsLeft: out.freeUpsLeft } : { ok: false, error: stripHtml(out.error) };
       }
       return { ok: false, error: "Noma'lum amal." };
@@ -2131,6 +2139,66 @@ function startWebApp(deps) {
     ["GET", /^\/api\/admin\/dashboard$/, (q, s, u) => handleAdminDashboard(q, s, u)],
     ["GET", /^\/api\/admin\/features$/, (q, s, u) => handleAdminFeatures(q, s, u)],
     ["POST", /^\/api\/admin\/features$/, (q, s, u) => handleAdminFeatureSet(q, s, u)],
+    // 📤 Ulashish: ko'rinishlar, sonlar, statistika
+    ["GET", /^\/api\/admin\/share$/, async (q, s, u) => { if (!needAdmin(s, u)) return; if (!deps.share) return sendJson(s, 400, { ok: false, error: "Mavjud emas" }); sendJson(s, 200, await deps.share.adminInfo()); }],
+    ["POST", /^\/api\/admin\/share$/, async (q, s, u) => {
+      if (!needAdmin(s, u)) return;
+      const S = deps.share, b = (await readJson(q)) || {};
+      if (!S) return sendJson(s, 400, { ok: false, error: "Mavjud emas" });
+      const r = b.sample ? await S.sendSample(int(b.sample), String(b.v || "")) : b.part ? await S.setVariant(int(b.part), String(b.v || "")) : b.num ? await S.setNum(String(b.num), b.val) : { ok: false, error: "Noto'g'ri so'rov" };
+      if (r.ok && !b.sample) logLine(u, `🖥 Admin (ilova): ulashish — ${b.part ? `${int(b.part)}${b.v} ko'rinishi` : `${b.num} = ${r.val}`}`, null, 0);
+      sendJson(s, r.ok ? 200 : 400, r);
+    }],
+    // 📤 Sotuvchi e'lonini guruhga yuboradi: inline rejim bo'lsa rasmli, bo'lmasa matn va havola
+    // 🎴 Kartalar: solishtirish, tabrik, baholash (social.js)
+    ["POST", /^\/api\/cards$/, async (q, s, u) => {
+      const b = (await readJson(q)) || {}, C = deps.share && deps.share.social;
+      if (!C) return sendJson(s, 400, { ok: false, error: "Mavjud emas" });
+      const r = await once(`card:${u.id}`, async () => {
+        try {
+          if (b.kind === "c") return await C.makeCompare(u.id, b.ids);
+          if (b.kind === "v") return await C.makeValue(u.id, { modelId: int(b.modelId), year: int(b.year), transmission: String(b.transmission || "") });
+          if (b.kind === "g") {
+            const up = b.photoToken ? takeUpload(b.photoToken, u.id, "photo") : null;
+            if (b.photoToken && !up) return { ok: false, error: "Rasm topilmadi — qayta yuklang." };
+            return await C.makeGreet(u.id, { name: b.name, car: b.car, year: b.year, v: String(b.v || ""), photo: up ? up.fileId : null });
+          }
+          return { ok: false, error: "Noto'g'ri so'rov" };
+        } catch (e) { console.error("🎴 karta:", e.description || e.message); return { ok: false, error: "Karta yasab bo'lmadi. Qayta urinib ko'ring." }; }
+      });
+      if (!r.ok) return sendJson(s, 400, r);
+      logLine(u, `🎴 Karta yasadi: ${{ c: "Qaysi birini olay?", g: "Yangi mashina muborak", v: "Baholash" }[b.kind]}`, null, 0);
+      sendJson(s, 200, { ok: true, id: r.id, img: "data:image/jpeg;base64," + r.buf.toString("base64"), inline: (await deps.share.inlineReady()) ? "k" + r.id : null });
+    }],
+    ["POST", /^\/api\/cards\/(\d+)\/chat$/, async (q, s, u, m) => { const r = deps.share ? await once(`cardchat:${u.id}`, () => deps.share.social.cardToChat(int(m[1]), u.id)) : { ok: false, error: "Mavjud emas" }; sendJson(s, r.ok ? 200 : 400, r); }],
+    ["GET", /^\/api\/cmp\/(\d+)$/, async (q, s, u, m) => {
+      const c = deps.share ? await deps.share.social.cmpInfo(int(m[1]), u.id) : null;
+      if (!c) return sendJson(s, 404, { ok: false, error: "So'rov topilmadi." });
+      const [rows] = await db.execute(`SELECT * FROM ads WHERE id IN (${c.ids.map(() => "?").join(",")}) AND status IN ('active', 'sold')`, c.ids);
+      const badges = await priceBadges(rows.filter((x) => x.status === "active")), by = new Map(rows.map((x) => [Number(x.id), x]));
+      sendJson(s, 200, { ok: true, votes: c.votes, mine: c.mine, owner: c.owner, items: c.ids.map((id, i) => ({ n: i + 1, name: c.names[i], ad: by.get(Number(id)) ? card(by.get(Number(id)), badges, null) : null })) });
+    }],
+    ["POST", /^\/api\/cmp\/(\d+)$/, async (q, s, u, m) => { const b = (await readJson(q)) || {}, r = deps.share ? await deps.share.social.vote(int(m[1]), u.id, int(b.choice)) : { ok: false }; sendJson(s, r.ok ? 200 : 400, r.ok ? { ok: true, votes: r.votes } : r); }],
+    // 🖨 Oynaga QR qog'oz: ko'rinishlar va PDF ni botdagi chatga yuborish
+    ["GET", /^\/api\/my\/ads\/(\d+)\/poster$/, async (q, s, u, m) => {
+      const [[ad]] = await db.execute("SELECT * FROM ads WHERE id = ? AND userId = ? AND status = 'active'", [int(m[1]), u.id]);
+      if (!ad || !deps.share || !deps.share.posterOn()) return sendJson(s, 404, { ok: false, error: "E'lon topilmadi yoki bo'lim yopiq." });
+      sendJson(s, 200, { ok: true, items: await deps.share.posterPreviews(ad) });
+    }],
+    ["POST", /^\/api\/my\/ads\/(\d+)\/poster$/, async (q, s, u, m) => {
+      const b = (await readJson(q)) || {};
+      const [[ad]] = await db.execute("SELECT * FROM ads WHERE id = ? AND userId = ? AND status = 'active'", [int(m[1]), u.id]);
+      if (!ad || !deps.share || !deps.share.posterOn()) return sendJson(s, 404, { ok: false, error: "E'lon topilmadi yoki bo'lim yopiq." });
+      const r = await once(`poster:${u.id}`, () => deps.share.sendPoster(u.id, ad, String(b.v || "")));
+      if (r.ok) logLine(u, `🖨 Oynaga QR qog'oz oldi (ID: ${ad.id})`, `qrp:${ad.id}`);
+      sendJson(s, r.ok ? 200 : 400, r);
+    }],
+    ["GET", /^\/api\/my\/ads\/(\d+)\/share$/, async (q, s, u, m) => {
+      const [[ad]] = await db.execute("SELECT * FROM ads WHERE id = ? AND userId = ? AND status = 'active'", [int(m[1]), u.id]);
+      if (!ad || !deps.share) return sendJson(s, 404, { ok: false, error: "E'lon topilmadi." });
+      logLine(u, `📤 «Guruhlarga yuborish»ni bosdi (ID: ${ad.id})`, `shr:${ad.id}`);
+      sendJson(s, 200, { ok: true, inline: deps.share.v(2) === "B" && (await deps.share.inlineReady()) ? "e" + ad.id : null, url: deps.share.shareUrl(ad) });
+    }],
     ["POST", /^\/api\/admin\/features\/run$/, (q, s, u) => handleAdminFeatureRun(q, s, u)],
     ["POST", /^\/api\/admin\/post\/preview$/, (q, s, u) => handleAdminPostPreview(q, s, u)],
     ["POST", /^\/api\/admin\/post\/send$/, (q, s, u) => handleAdminPostSend(q, s, u)],
@@ -2210,6 +2278,14 @@ function startWebApp(deps) {
         const buf = F && F.soldCard ? await F.soldCard(Number(sc[1])).catch(() => null) : null;
         if (!buf) { res.writeHead(404); return res.end(); }
         res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff" });
+        return res.end(buf);
+      }
+      // 📤 Admin → Ulashish: ko'rinishlar namunasi (oxirgi faol e'lon rasmi bilan)
+      const sv = req.method === "GET" && p.match(/^\/share-prev\/([1-9][ABC])\.jpg$/);
+      if (sv) {
+        const buf = deps.share ? await deps.share.previewImage(sv[1]).catch((e) => { console.error("📤 namuna:", e.message); return null; }) : null;
+        if (!buf) { res.writeHead(404); return res.end(); }
+        res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff" });
         return res.end(buf);
       }
       if (req.method === "GET" && p === "/health") { res.writeHead(200, { "Content-Type": "text/plain" }); return res.end("ok"); }

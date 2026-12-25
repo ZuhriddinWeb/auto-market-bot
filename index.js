@@ -454,6 +454,8 @@ bot.use(async (ctx, next) => {
 // 🧩 Widget so'rovlari (grammY bu yangilanish turini hali tanimaydi — o'zimiz ushlaymiz)
 bot.use(async (ctx, next) => {
   if (ctx.update && ctx.update.widget_query) return handleWidgetQuery(ctx.update.widget_query);
+  if (ctx.callbackQuery && ctx.callbackQuery.inline_message_id && /^cv:/.test(ctx.callbackQuery.data || "")) return share.social.onVote(ctx); // 🤔 guruhdagi ovoz berish
+  if (ctx.inlineQuery) return share.onInline(ctx); // 📤 guruhga rasmli e'lon yuborish
   if (ctx.update && ctx.update.shared_widget_query) return bot.api.raw.answerWidgetQuery({ widget_query_id: ctx.update.shared_widget_query.id }).catch(() => {});
   return next();
 });
@@ -2743,7 +2745,7 @@ async function useFreeUp({ adId, userId }) {
   await addShareButton(ad.id, newMsgId);
   await repinIfVip(ad, newMsgId);
   await db.execute("UPDATE users SET free_ups = free_ups - 1 WHERE id = ?", [userId]);
-  return { ok: true, freeUpsLeft: user.free_ups - 1, channelMsgId: newMsgId };
+  return { ok: true, freeUpsLeft: user.free_ups - 1, channelMsgId: newMsgId, ad };
 }
 
 // 🧮 Baholash: shu model (±2 yil) e'lonlari va sotilganlarining o'rtacha narxi asosida oraliq
@@ -2952,6 +2954,7 @@ const adminMenu = new InlineKeyboard()
   .text("🔔 7-kunlik UP xabar jo'natish", "admin_send_7day").row()
   .text("🎨 Kanalga post yaratish", "pm_new").row()
   .text("⏰ Avto-xabarlar (yoqish / o'chirish)", "admin_autoposts").row()
+  .text("📤 Ulashish (guruhlarga yuborish)", "share_admin").row()
   .text("📏 E'lon limiti (foydalanuvchilar)", "admin_adlimit").row()
   .text("💰 Narxlar va to'lovlar", "admin_prices").row()
   .text("⚙️ Sozlamalar (karta, havola, limitlar)", "admin_settings").row()
@@ -3068,11 +3071,12 @@ const AUTO_GROUPS = [
   ["tizim", "⚙️ <b>Kanal tizimi va moderatsiya</b>"],
   ["xizmat", "🛠 <b>Avto xizmatlar</b>"],
   ["sorov", "🔎 <b>«Olaman» e'lonlari (ijaraga / nasiyaga olaman)</b>"],
+  ["ulash", "📤 <b>Ulashish: sotuvchi e'lonini guruhlarga yuboradi</b>"],
 ];
 // Bot xabari 4096 belgidan oshmasligi uchun bo'limlar sahifalarga bo'lingan
 // Har sahifa Telegram'ning 4096 belgilik chegarasiga sig'ishi kerak — imkoniyat ko'paysa, yangi sahifa qo'shiladi
-const AUTO_PAGES = [["kanal", "voqea"], ["post", "sotuvchi"], ["yangi"], ["tizim"], ["xizmat"], ["sorov"]];
-const AUTO_PAGE_NAMES = ["📢 Kanal", "📝 Post", "🆕 Yangi", "⚙️ Tizim", "🛠 Xizmat", "🔎 Olaman"];
+const AUTO_PAGES = [["kanal", "voqea"], ["post", "sotuvchi"], ["yangi"], ["tizim"], ["xizmat"], ["sorov"], ["ulash"]];
+const AUTO_PAGE_NAMES = ["📢 Kanal", "📝 Post", "🆕 Yangi", "⚙️ Tizim", "🛠 Xizmat", "🔎 Olaman", "📤 Ulashish"];
 let autoPage = 0;
 function autoPostsView() {
   let text = "⏰ <b>AVTO-XABARLAR</b>\n\nBot o'zi yuboradigan xabarlar. Tugmani bossangiz — yoqiladi yoki o'chadi. " +
@@ -3123,6 +3127,7 @@ function autoPostsView() {
       kb.row();
     }
   }
+  if (autoPage === 6) text += share.botView(kb); else
   text += "\n<i>👁 — kanalga yubormasdan oldin o'zingiz ko'rib chiqasiz. ▶️ Hozir — postni darhol kanalga yuborish (o'chirilgan bo'lsa ham).</i>" +
     "\n<i>📝 E'lon tugmalarini o'zgartirgach, kanaldagi eski e'lonlarga ham qo'llash: /tugmalar</i>";
   kb.text("⛔️ Hammasini o'chirish", "ap_all:0").text("✅ Hammasini yoqish", "ap_all:1").row()
@@ -3245,6 +3250,18 @@ AUTO_POSTS.push({ key: "rent_remind", group: "tizim", btn: "Ijara: «hali bo'shm
 AUTO_POSTS.push({ key: "categories", group: "tizim", btn: "Toifalar (yengil/yuk/maxsus)", title: "🚚 E'lon berishda toifa: yengil avtomobil, yuk mashinasi, maxsus texnika. Bozorda toifa filtri", when: "e'lon berishda va bozorda" });
 AUTO_POSTS.push({ key: "som_price", group: "tizim", btn: "So'mda narx", title: "💱 E'lon narxini so'mda ham kiritish (kanalda ≈ $ bilan). Kurs: /kurs", when: "e'lon berishda" });
 AUTO_POSTS.push({ key: "import", group: "tizim", btn: "Import (forward)", title: "📥 Boshqa kanaldagi e'lonni botga forward qilsangiz — o'qib, tekshirib, kanalga joylashga tayyorlaydi (/import)", when: "forward qilganingizda" });
+// 📤 Ulashish: sotuvchini e'lonini guruhlarga yuborishga undash (share.js)
+const share = require("./share").createShare({ db, bot, ADMIN_ID, InlineKeyboard, InputFile, isAutoOn, getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v),
+  appLink: (p) => miniAppLink(p), postLink: (id) => channelPostLink(id), price: (ad) => priceTxt(ad), priceShort: (ad) => priceTxt(ad, "short"), botName: BOT_LINK_USERNAME, estimate: (o) => estimateCarPrice(o),
+  model: (id) => { const m = catalog.modelById(Number(id)); return m ? { id: m.id, name: m.name, title: catalog.carName(m.brandName, m.name) } : null; }, mileage: (ad) => mileageTxt(ad), storeChat: LOG_CHANNEL_ID,
+  photo: async (fid) => { const f = await bot.api.getFile(fid); return downloadBuffer(`https://api.telegram.org/file/bot${process.env.BOT_TOKEN}/${f.file_path}`); },
+  useFreeUp: (o) => useFreeUp(o), refreshAdmin: (ctx) => { autoPage = 6; return showAutoPosts(ctx); }, paused: () => isMaintenance(), log: (t) => console.log(t) });
+for (const f of require("./share").FEATURES) AUTO_POSTS.push(f);
+bot.callbackQuery("share_admin", async (ctx) => {
+  if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {});
+  await ctx.answerCallbackQuery().catch(() => {});
+  await share.inlineReady(true); autoPage = 6; await showAutoPosts(ctx);
+});
 for (const f of kanal.FEATURES) AUTO_POSTS.push({ ...f, ...(f.runnable ? { run: () => kanal.runNow(f.key), kprev: ["digest", "toc", "tips", "story"].includes(f.key) } : {}) });
 // Admin panel «Bugun kanalda» uchun — eski jadval (runScheduledPosts bilan bir xil vaqtlar)
 const BASE_TIMELINE = [
@@ -3659,7 +3676,7 @@ bot.callbackQuery("admin_autoposts", async (ctx) => {
   await checkChannelReactions(); // 🔥 👍 🤔 kanalda yoqilganini tekshiramiz
   await showAutoPosts(ctx);
 });
-bot.callbackQuery(/^ap_pg:([0-5])$/, async (ctx) => {
+bot.callbackQuery(/^ap_pg:([0-6])$/, async (ctx) => {
   if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {});
   autoPage = Number(ctx.match[1]);
   await ctx.answerCallbackQuery().catch(() => {});
@@ -4867,6 +4884,7 @@ bot.command("up", async (ctx) => {
     await repinIfVip(ad, newMsgId);
 
     await bot.api.deleteMessage(ctx.chat.id, waitMsg.message_id);
+    if (Number(ad.userId) !== ADMIN_ID) share.onUp(ad, newMsgId).catch(() => {}); // 📤 egasiga: tepaga chiqdi, guruhlarga ham yuboring
     await ctx.reply(`✅ <b>${adId}-ID</b> li e'lon muvaffaqiyatli qayta ko'tarildi!\n\nEski xabar o'chirilib, kanal oxiriga (eng yangi xabar sifatida) joylandi.`, { parse_mode: "HTML" });
 
   } catch (err) {
@@ -6496,6 +6514,8 @@ async function evaluateCarConversation(conversation, ctx) {
                   `<i>⚠️ Eslatma: Aniq narx mashinaning kraskasi, probegi va umumiy holatiga qarab o'zgarishi mumkin!\n\nMashinangizni hoziroq sotuvga qo'yish uchun «📝 E'lon berish tugmasini bosing.</i>`;
 
                 await ctx.reply(text, { parse_mode: "HTML", reply_markup: mainMenu });
+                const vkb = confident ? share.social.valueKb(ad.model_id, ad.year, ad.transmission) : null; // 🎴 natijani rasm qilib ulashish
+                if (vkb) await ctx.reply("🎴 Natijani chiroyli karta qilib do'stlaringizga yuborasizmi?", { reply_markup: vkb });
             }
         } catch(e) {
             console.error(e);
@@ -7091,7 +7111,7 @@ async function publishApprovedAd(adOrId) {
     await db.execute("UPDATE ads SET status='active', channelMsgId=?, secondChannelMsgId=?, posted_at = COALESCE(posted_at, NOW()) WHERE id=?", [msg.message_id, secondMsgId, adId]);
     if (fs.existsSync(collagePath)) fs.unlinkSync(collagePath);
     await kanal.copyRegional(ad, msg.message_id, channelMarkup); // 🗺 viloyat kanali (yoqilgan bo'lsa)
-    if (ad.source !== "import") try {
+    if (ad.source !== "import" && !(await share.onPublished(ad, msg.message_id))) try { // 📤 «Guruhlarga yuboring» (o'chiq bo'lsa — oddiy xabar)
       await bot.api.sendMessage(ad.userId, `🎉 <b>Tabriklaymiz!</b>\n\nSizning <b>${ad.carDetails}</b> e'loningiz kanalga joylandi.\n\n💡 <b>Eslatma:</b> Agar mashinangiz sotilsa, pastdagi <b>«📂 Mening e'lonlarim»</b> bo'limiga kirib <b>«Sotildi»</b> deb belgilab qo'yishni unutmang. Shuningdek, o'sha yerdan e'lon narxini pasaytirishingiz ham mumkin!${voteHintForSeller()}\n\nE'loningiz: ${channelPostLink(msg.message_id)}`, { parse_mode: "HTML", reply_markup: mainMenu });
     } catch (e) {
       console.log(`⚠️ ${ad.userId} ID egasi botni blok qilgani sababli xabar bormadi.`);
@@ -7204,7 +7224,7 @@ bot.callbackQuery(/^approve_hot:(\d+)/, async (ctx) => {
       
       await ctx.editMessageCaption({ caption: "✅ Qaynoq narx sifatida kanalga joylandi!", parse_mode: "HTML", reply_markup: new InlineKeyboard().text("➡️ Keyingisini ko'rish", "admin_pending") });
       
-      try {
+      if (!(await share.onPublished(ad, msg.message_id))) try { // 📤 ulashishga undash
           await bot.api.sendMessage(ad.userId, 
             `🎉 <b>Tabriklaymiz!</b>\n\n` +
             `Sizning <b>${ad.carDetails}</b> e'loningiz kanalga <b>"🔥 QAYNOQ NARX"</b> maqomida joylandi!\n\n` +
@@ -7417,7 +7437,7 @@ bot.callbackQuery(/^confirm_sold:(\d+)/, async (ctx) => {
         
         await db.execute("UPDATE ads SET status='sold', sold_at=NOW() WHERE id=?", [adId]);
         await ctx.editMessageText("✅ <b>Kanalda sotildi deb belgilandi!</b>", { parse_mode: "HTML" });
-        await bot.api.sendMessage(ad.userId, `🎉 <b>Tabriklaymiz!</b>\n\nSizning <b>${ad.carDetails}</b> e'loningiz kanalda "SOTILDI" deb belgilandi.`, { parse_mode: "HTML" });
+        await bot.api.sendMessage(ad.userId, `🎉 <b>Tabriklaymiz!</b>\n\nSizning <b>${ad.carDetails}</b> e'loningiz kanalda "SOTILDI" deb belgilandi.${!isRentAd(ad) && share.social.on("g") ? "\n\n🎁 Yangi egasini ham xursand qiling: ismiga tabrik kartasi yasab yuboring." : ""}`, { parse_mode: "HTML", ...(!isRentAd(ad) && share.social.on("g") ? { reply_markup: new InlineKeyboard().url("🎉 Tabrik kartasi yasash", miniAppLink(`muborak_${ad.id}`)) } : {}) });
 
         // 🎉 Avtomatik tabrik xabari asosiy kanalga — admin tanlagan rasm/matn ko'rinishida (soldpost.js)
         if (isAutoOn("sold_congrats")) await soldPost.send({ ...ad, status: "sold", sold_at: new Date() })
@@ -7864,6 +7884,7 @@ bot.callbackQuery(/^manage_ad:(\d+)/, async (ctx) => {
   kb.text("✏️ To'liq tahrirlash", `full_edit_req:${ad.id}`).row()
     .text("🚀 E'lonni ko'tarish (VIP, TOP, Shoshilinch...)", `promo_menu:${ad.id}`).row()
     .text("📊 Statistika kartasi", `stat_w:${ad.id}`).row();
+  if (share.posterOn()) kb.text("🖨 Oynaga QR qog'oz", `qrp:${ad.id}`).row();
 
   if (freeUps > 0) {
     kb.text(`🚀 BEPUL UP (${freeUps} ta bor)`, `free_up_req:${ad.id}`).row();
@@ -8133,6 +8154,7 @@ bot.callbackQuery(/^free_up_req:(\d+)/, async (ctx) => {
   const result = await useFreeUp({ adId: parseInt(ctx.match[1]), userId: ctx.from.id });
   if (!result.ok) return ctx.reply(result.error, { parse_mode: "HTML" });
   await ctx.deleteMessage().catch(() => {});
+  if (await share.onUp(result.ad, result.channelMsgId)) return; // 📤 UP + «Guruhlarga yuborish»
   await ctx.reply(`✅ <b>E'loningiz muvaffaqiyatli ko'tarildi!</b>\n\nMashinangiz kanalda eng so'nggi xabarlar qatoriga chiqdi.`, { parse_mode: "HTML" });
 });
 /**
@@ -9214,7 +9236,7 @@ bot.callbackQuery(/^approve_bump:(\d+)/, async (ctx) => {
         await ctx.editMessageText(`✅ <b>${ad.carDetails}</b> (ID: ${ad.id}) kanalda muvaffaqiyatli UP qilindi!`, { parse_mode: "HTML" });
         
         // Mijozni xursand qilish
-        await bot.api.sendMessage(ad.userId, `🚀 <b>Tabriklaymiz!</b>\n\nSizning <b>${ad.carDetails}</b> e'loningiz adminga ma'qullandi va kanalda eng yangi xabarlar qatoriga ko'tarildi! Mashina tezroq sotilishiga tilakdoshmiz.`, { parse_mode: "HTML" }).catch(()=>{});
+        if (!(await share.onUp(ad, newMsgId))) await bot.api.sendMessage(ad.userId, `🚀 <b>Tabriklaymiz!</b>\n\nSizning <b>${ad.carDetails}</b> e'loningiz adminga ma'qullandi va kanalda eng yangi xabarlar qatoriga ko'tarildi! Mashina tezroq sotilishiga tilakdoshmiz.`, { parse_mode: "HTML" }).catch(()=>{});
 
     } catch (err) {
         console.error("Bump xatosi:", err);
@@ -9607,6 +9629,7 @@ dbReady.finally(async () => {
   rentSvc.ensureCal(); // 📅 ijara kalendari
   services.ensure().then(() => svcBook.ensure()); // 🛠 xizmatlar katalogi + 📅 bron
   wanted.ensure().catch((e) => console.error("🔎 wanted jadvali:", e.message)); // 🔎 so'rov e'lonlari
+  share.ensure().then(() => { share.inlineReady(); setInterval(() => share.tick().catch(() => {}), 10 * 60 * 1000).unref(); setTimeout(() => share.tick().catch(() => {}), 60 * 1000).unref(); }).catch((e) => console.error("📤 ulashish jadvali:", e.message)); // 📤
   appAuth.ensure(); // 📱 Android ilova kirishi
   push.ensure(); // 🔔 push qurilmalari
   quickSell.ensure().then(() => quickSell.startTimer()); // ⚡ tez sotish
@@ -9640,7 +9663,7 @@ dbReady.finally(async () => {
       VIP_PRICE, VIP_CARD, VIP_CARD_NAME, payCard, payCardName, salonDailyLimit, promoEnabled,
       // Bot ham, Mini App ham aynan shu funksiyalarni chaqiradi:
       checkCanPostAd, submitNewAdToAdmin, sanitizeText, normalizePhone, parseAdPrice, currency: CUR, catsOn: () => catsOn(),
-      referral, quickSell, services, svcBook, appAuth, push, wanted, RENT, rentSvc, NAS, nasOn: () => nasOn(),
+      referral, quickSell, services, svcBook, appAuth, push, wanted, share, RENT, rentSvc, NAS, nasOn: () => nasOn(),
       // ✏️ admin joylangan e'lonni tuzatganda kanal postini qayta chizish
       adminRefreshPost: async (id) => {
         const [[ad]] = await db.execute("SELECT * FROM ads WHERE id = ?", [id]);
@@ -9651,7 +9674,7 @@ dbReady.finally(async () => {
           catch (e2) { return { ok: false, error: e2.description || e2.message }; }
         }
       },
-      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), svcCab: isAutoOn("services_dir") && isAutoOn("svc_cabinet"), svcBook: isAutoOn("services_dir") && isAutoOn("svc_booking"), svcCarType: isAutoOn("services_dir") && isAutoOn("svc_cartype"), svcRow: isAutoOn("services_dir") && isAutoOn("svc_home_row"), svcFeed: isAutoOn("services_dir") && isAutoOn("svc_home_feed"), svcBanner: isAutoOn("services_dir") && isAutoOn("svc_home_banner") && !(Number(botSettings.get("svc:banner_until")) > 0 && Number(botSettings.get("svc:banner_until")) < Date.now()), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row"), rentHidePhone: isAutoOn("rent_hide_phone"), district: isAutoOn("district"), adminEdit: isAutoOn("admin_ad_edit"), uiV2: isAutoOn("ui_v2"), wanted: isAutoOn("wanted"), wantedNas: isAutoOn("wanted") && isAutoOn("wanted_nasiya"), wantedBuy: isAutoOn("wanted") && isAutoOn("wanted_buy") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"), rentHidePhone: () => isAutoOn("rent_hide_phone"),
+      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), svcCab: isAutoOn("services_dir") && isAutoOn("svc_cabinet"), svcBook: isAutoOn("services_dir") && isAutoOn("svc_booking"), svcCarType: isAutoOn("services_dir") && isAutoOn("svc_cartype"), svcRow: isAutoOn("services_dir") && isAutoOn("svc_home_row"), svcFeed: isAutoOn("services_dir") && isAutoOn("svc_home_feed"), svcBanner: isAutoOn("services_dir") && isAutoOn("svc_home_banner") && !(Number(botSettings.get("svc:banner_until")) > 0 && Number(botSettings.get("svc:banner_until")) < Date.now()), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row"), rentHidePhone: isAutoOn("rent_hide_phone"), district: isAutoOn("district"), adminEdit: isAutoOn("admin_ad_edit"), uiV2: isAutoOn("ui_v2"), wanted: isAutoOn("wanted"), wantedNas: isAutoOn("wanted") && isAutoOn("wanted_nasiya"), wantedBuy: isAutoOn("wanted") && isAutoOn("wanted_buy"), compare: isAutoOn("shr_compare"), greet: isAutoOn("shr_greet"), greetStyles: share.v(8), valueCard: isAutoOn("shr_value") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"), rentHidePhone: () => isAutoOn("rent_hide_phone"),
       requestSoldToAdmin, changeAdPrice, submitAdEditToAdmin, submitVipRequest, useFreeUp,
       estimateCarPrice, market, submitDealerApplication, getSalonAdStatus, submitSalonAd, getReferralInfo, SALON_LIMITS, SALON_MEDIA_TIP, DIST,
       logUserAction, getAdVotes,
@@ -9667,6 +9690,7 @@ dbReady.finally(async () => {
         groups: AUTO_GROUPS.map(([key, t]) => ({ key, title: t.replace(/<[^>]*>/g, "") })),
         items: () => AUTO_POSTS.map((p) => ({ key: p.key, group: p.group, btn: p.btn, title: p.title, when: p.when, on: isAutoOn(p.key), run: !!p.run, preview: !!(p.preview || p.kprev) })),
         setOn: (k, on) => setAutoOn(k, on), setSetting: (k, v) => setBotSetting(k, v),
+        share, // 📤 Ulashish sahifasi
         styles: () => POST_STYLES, postStyle: () => postStyle(),
         postLook: () => ({ img: imgStyle(), cap: capStyle(), imgStyles: IMG_STYLES, capStyles: CAP_STYLES, name: styleName(), running: !!postRestyleJob }),
         setPostLook: async (kind, k) => { const M = kind === "img" ? IMG_STYLES : CAP_STYLES; if (!M[k]) return false; await setBotSetting(kind === "img" ? "post:img" : "post:cap", k); return true; },
@@ -9699,7 +9723,7 @@ dbReady.finally(async () => {
 
   bot.start({
     // message_reaction_count — kanal postlaridagi reaksiyalar soni («Narxga baho»). Ro'yxatda bo'lmasa Telegram yubormaydi.
-    allowed_updates: ["message", "edited_message", "callback_query", "chat_member", "my_chat_member", "channel_post", "edited_channel_post", "message_reaction_count", "widget_query", "shared_widget_query"]
+    allowed_updates: ["message", "edited_message", "callback_query", "chat_member", "my_chat_member", "channel_post", "edited_channel_post", "message_reaction_count", "widget_query", "shared_widget_query", "inline_query"]
   });
 });
 console.log("Бот муваффақиятли ишга тушди...");
