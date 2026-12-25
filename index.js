@@ -454,7 +454,6 @@ bot.use(async (ctx, next) => {
 // 🧩 Widget so'rovlari (grammY bu yangilanish turini hali tanimaydi — o'zimiz ushlaymiz)
 bot.use(async (ctx, next) => {
   if (ctx.update && ctx.update.widget_query) return handleWidgetQuery(ctx.update.widget_query);
-  if (ctx.callbackQuery && ctx.callbackQuery.inline_message_id && /^cv:/.test(ctx.callbackQuery.data || "")) return share.social.onVote(ctx); // 🤔 guruhdagi ovoz berish
   if (ctx.inlineQuery) return share.onInline(ctx); // 📤 guruhga rasmli e'lon yuborish
   if (ctx.update && ctx.update.shared_widget_query) return bot.api.raw.answerWidgetQuery({ widget_query_id: ctx.update.shared_widget_query.id }).catch(() => {});
   return next();
@@ -3252,8 +3251,7 @@ AUTO_POSTS.push({ key: "som_price", group: "tizim", btn: "So'mda narx", title: "
 AUTO_POSTS.push({ key: "import", group: "tizim", btn: "Import (forward)", title: "📥 Boshqa kanaldagi e'lonni botga forward qilsangiz — o'qib, tekshirib, kanalga joylashga tayyorlaydi (/import)", when: "forward qilganingizda" });
 // 📤 Ulashish: sotuvchini e'lonini guruhlarga yuborishga undash (share.js)
 const share = require("./share").createShare({ db, bot, ADMIN_ID, InlineKeyboard, InputFile, isAutoOn, getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v),
-  appLink: (p) => miniAppLink(p), postLink: (id) => channelPostLink(id), price: (ad) => priceTxt(ad), priceShort: (ad) => priceTxt(ad, "short"), botName: BOT_LINK_USERNAME, estimate: (o) => estimateCarPrice(o),
-  model: (id) => { const m = catalog.modelById(Number(id)); return m ? { id: m.id, name: m.name, title: catalog.carName(m.brandName, m.name) } : null; }, mileage: (ad) => mileageTxt(ad), storeChat: LOG_CHANNEL_ID,
+  appLink: (p) => miniAppLink(p), postLink: (id) => channelPostLink(id), price: (ad) => priceTxt(ad), priceShort: (ad) => priceTxt(ad, "short"), botName: BOT_LINK_USERNAME, mileage: (ad) => mileageTxt(ad), storeChat: LOG_CHANNEL_ID,
   photo: async (fid) => { const f = await bot.api.getFile(fid); return downloadBuffer(`https://api.telegram.org/file/bot${process.env.BOT_TOKEN}/${f.file_path}`); },
   useFreeUp: (o) => useFreeUp(o), refreshAdmin: (ctx) => { autoPage = 6; return showAutoPosts(ctx); }, paused: () => isMaintenance(), log: (t) => console.log(t) });
 for (const f of require("./share").FEATURES) AUTO_POSTS.push(f);
@@ -6514,8 +6512,6 @@ async function evaluateCarConversation(conversation, ctx) {
                   `<i>⚠️ Eslatma: Aniq narx mashinaning kraskasi, probegi va umumiy holatiga qarab o'zgarishi mumkin!\n\nMashinangizni hoziroq sotuvga qo'yish uchun «📝 E'lon berish tugmasini bosing.</i>`;
 
                 await ctx.reply(text, { parse_mode: "HTML", reply_markup: mainMenu });
-                const vkb = confident ? share.social.valueKb(ad.model_id, ad.year, ad.transmission) : null; // 🎴 natijani rasm qilib ulashish
-                if (vkb) await ctx.reply("🎴 Natijani chiroyli karta qilib do'stlaringizga yuborasizmi?", { reply_markup: vkb });
             }
         } catch(e) {
             console.error(e);
@@ -7437,7 +7433,7 @@ bot.callbackQuery(/^confirm_sold:(\d+)/, async (ctx) => {
         
         await db.execute("UPDATE ads SET status='sold', sold_at=NOW() WHERE id=?", [adId]);
         await ctx.editMessageText("✅ <b>Kanalda sotildi deb belgilandi!</b>", { parse_mode: "HTML" });
-        await bot.api.sendMessage(ad.userId, `🎉 <b>Tabriklaymiz!</b>\n\nSizning <b>${ad.carDetails}</b> e'loningiz kanalda "SOTILDI" deb belgilandi.${!isRentAd(ad) && share.social.on("g") ? "\n\n🎁 Yangi egasini ham xursand qiling: ismiga tabrik kartasi yasab yuboring." : ""}`, { parse_mode: "HTML", ...(!isRentAd(ad) && share.social.on("g") ? { reply_markup: new InlineKeyboard().url("🎉 Tabrik kartasi yasash", miniAppLink(`muborak_${ad.id}`)) } : {}) });
+        await bot.api.sendMessage(ad.userId, `🎉 <b>Tabriklaymiz!</b>\n\nSizning <b>${ad.carDetails}</b> e'loningiz kanalda "SOTILDI" deb belgilandi.`, { parse_mode: "HTML" });
 
         // 🎉 Avtomatik tabrik xabari asosiy kanalga — admin tanlagan rasm/matn ko'rinishida (soldpost.js)
         if (isAutoOn("sold_congrats")) await soldPost.send({ ...ad, status: "sold", sold_at: new Date() })
@@ -9674,7 +9670,7 @@ dbReady.finally(async () => {
           catch (e2) { return { ok: false, error: e2.description || e2.message }; }
         }
       },
-      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), svcCab: isAutoOn("services_dir") && isAutoOn("svc_cabinet"), svcBook: isAutoOn("services_dir") && isAutoOn("svc_booking"), svcCarType: isAutoOn("services_dir") && isAutoOn("svc_cartype"), svcRow: isAutoOn("services_dir") && isAutoOn("svc_home_row"), svcFeed: isAutoOn("services_dir") && isAutoOn("svc_home_feed"), svcBanner: isAutoOn("services_dir") && isAutoOn("svc_home_banner") && !(Number(botSettings.get("svc:banner_until")) > 0 && Number(botSettings.get("svc:banner_until")) < Date.now()), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row"), rentHidePhone: isAutoOn("rent_hide_phone"), district: isAutoOn("district"), adminEdit: isAutoOn("admin_ad_edit"), uiV2: isAutoOn("ui_v2"), wanted: isAutoOn("wanted"), wantedNas: isAutoOn("wanted") && isAutoOn("wanted_nasiya"), wantedBuy: isAutoOn("wanted") && isAutoOn("wanted_buy"), compare: isAutoOn("shr_compare"), greet: isAutoOn("shr_greet"), greetStyles: share.v(8), valueCard: isAutoOn("shr_value") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"), rentHidePhone: () => isAutoOn("rent_hide_phone"),
+      flags: () => ({ nasiya: nasOn(), creditRate: Number(botSettings.get("credit:rate") || 24), quickSell: isAutoOn("quick_sell"), credit: isAutoOn("credit_calc"), rentCal: rentOn() && isAutoOn("rent_calendar"), services: isAutoOn("services_dir"), svcCab: isAutoOn("services_dir") && isAutoOn("svc_cabinet"), svcBook: isAutoOn("services_dir") && isAutoOn("svc_booking"), svcCarType: isAutoOn("services_dir") && isAutoOn("svc_cartype"), svcRow: isAutoOn("services_dir") && isAutoOn("svc_home_row"), svcFeed: isAutoOn("services_dir") && isAutoOn("svc_home_feed"), svcBanner: isAutoOn("services_dir") && isAutoOn("svc_home_banner") && !(Number(botSettings.get("svc:banner_until")) > 0 && Number(botSettings.get("svc:banner_until")) < Date.now()), cabinet: isAutoOn("dealer_cabinet"), brandRow: isAutoOn("brand_row"), rentHidePhone: isAutoOn("rent_hide_phone"), district: isAutoOn("district"), adminEdit: isAutoOn("admin_ad_edit"), uiV2: isAutoOn("ui_v2"), wanted: isAutoOn("wanted"), wantedNas: isAutoOn("wanted") && isAutoOn("wanted_nasiya"), wantedBuy: isAutoOn("wanted") && isAutoOn("wanted_buy") }), rentOn: () => rentOn(), rentRequestsOn: () => rentOn() && isAutoOn("rent_requests"), rentHidePhone: () => isAutoOn("rent_hide_phone"),
       requestSoldToAdmin, changeAdPrice, submitAdEditToAdmin, submitVipRequest, useFreeUp,
       estimateCarPrice, market, submitDealerApplication, getSalonAdStatus, submitSalonAd, getReferralInfo, SALON_LIMITS, SALON_MEDIA_TIP, DIST,
       logUserAction, getAdVotes,

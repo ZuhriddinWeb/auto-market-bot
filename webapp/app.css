@@ -1849,11 +1849,3 @@ a.ap-mini { text-decoration: none; display: inline-flex; align-items: center; }
 .ap-stepper .ap-mini { min-width: 36px; min-height: 36px; justify-content: center; font-size: 16px; }
 .ap-card .shv-hint { margin: 14px 0 -4px; }
 .pst { display: grid; gap: 16px; margin-top: 12px; } .pst-i { display: grid; gap: 8px; } .pst-i img { width: 100%; height: auto; display: block; border-radius: 8px; box-shadow: 0 0 0 1px var(--line); } .pst-sk { height: 220px; border-radius: 8px; background: var(--surface-2); }
-/* 🎴 Kartalar */
-.card-prev { display: block; width: 100%; max-width: 420px; height: auto; margin: 0 auto 14px; border-radius: 14px; box-shadow: 0 0 0 1px var(--line); }
-.cmp-strip { margin-bottom: 14px; }
-.cmp-n { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; font-weight: 800; font-size: 15px; color: #fff; align-self: center; }
-.my-row[aria-checked="true"] .cmp-n { background: var(--brand); border-color: var(--brand); }
-.cmp-c { padding: 12px 14px 14px; display: grid; gap: 10px; margin-bottom: 12px; } .cmp-c .my-row { padding: 0; }
-.cmp-bar { position: relative; height: 30px; border-radius: 9px; background: var(--surface-2); overflow: hidden; } .cmp-bar i { position: absolute; inset: 0 auto 0 0; background: var(--brand-soft); } .cmp-bar span { position: relative; display: block; padding: 0 10px; font-size: 13.5px; font-weight: 600; line-height: 30px; }
-.gr-ph { display: flex; align-items: center; gap: 12px; } .gr-ph img { width: 96px; height: 72px; object-fit: cover; border-radius: 10px; }
