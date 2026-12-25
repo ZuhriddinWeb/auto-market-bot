@@ -88,7 +88,7 @@ function createShare(d) {
   function shareText(ad) { return `🚗 ${doing(ad)}: ${nameOf(ad)}, ${priceOf(ad)}, ${ad.region}. Tanishlaringizga ham ayting 🙏`; }
   const shareUrl = (ad) => `https://t.me/share/url?url=${encodeURIComponent(appUrl(ad))}&text=${encodeURIComponent(shareText(ad))}`;
   async function addShareBtn(kb, ad, text = "📤 Guruhlarga yuborish") {
-    if (v(2) === "B" && (await inlineReady())) return kb.switchInlineChosenChat(text, { query: "e" + ad.id, allow_user_chats: true, allow_group_chats: true, allow_channel_chats: true });
+    if (v(2) === "B" && (await inlineReady())) return kb.add({ text, switch_inline_query_chosen_chat: { query: "e" + ad.id, allow_user_chats: true, allow_group_chats: true, allow_channel_chats: true } });
     return kb.url(text, shareUrl(ad));
   }
 
@@ -276,7 +276,8 @@ function createShare(d) {
       const x = (await visits([Number(ad.id)])).get(Number(ad.id));
       await deliver(ad.userId, ad, upped(ad, v(5), { views: Number(ad.views) || 0, contacts: Number(ad.contacts) || 0, n: x.n }), await pubKb(ad, msgId));
       return true;
-    } catch (e) { if (/blocked|deactivated|chat not found/i.test(e.description || e.message || "")) return true; log("UP:", e.description || e.message); return false; }
+    } catch (e) { if (/blocked|deactivated|chat not found/i.test(e.description || e.message || "")) return true;
+      log("UP:", e.description || e.message); await db.execute("UPDATE ad_share SET up_at = NULL WHERE ad_id = ?", [ad.id]).catch(() => {}); return false; } // yuborilmadi — keyingi UP da qayta urinadi
   }
 
   // Oraliqdagi oddiy UP xabari ostiga ham ulashish tugmasi (shr_onup o'chiq bo'lsa — tugmasiz, avvalgidek)
