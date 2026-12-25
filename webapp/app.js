@@ -5280,7 +5280,7 @@
         var sel = row.querySelector(".shv.on"); if (sel) setTimeout(function () { row.scrollLeft = Math.max(0, sel.offsetLeft - row.offsetLeft - 16); }, 0);
       }
       drawList();
-      var sw = h("div", { class: "ap-frow" + (P.on ? " on" : "") }, [h("div", { class: "ap-ftxt" }, [h("span", { text: P.sub })]), h("div", { class: "ap-fact" }, [apSwitch(P.on, P.title, function (on, cb) { setFeature(P.key, on, cb, P.title).then(function (ok) { if (ok) { P.on = on; sw.classList.toggle("on", on); row.classList.toggle("off", !on); if (P.key === "shr_link" || P.key === "shr_reward") load(); } }); })])]);
+      var sw = h("div", { class: "ap-frow" + (P.on ? " on" : "") }, [h("div", { class: "ap-ftxt" }, [h("span", { text: P.sub })]), h("div", { class: "ap-fact" }, [apSwitch(P.on, P.title, function (on, cb) { setFeature(P.key, on, cb, P.title).then(function (ok) { if (ok) { P.on = on; sw.classList.toggle("on", on); row.classList.toggle("off", !on); if (P.key === "shr_link" || P.key === "shr_reward" || P.key === "shr_poster") load(); } }); })])]);
       if (!P.on) row.classList.add("off");
       var kids = [sw];
       if (P.n === 2 && !D.inline) kids.push(h("div", { class: "notice" }, [h("span", { text: "⚠️" }), h("div", null, [h("b", { text: "2B uchun inline rejim yoqilmagan" }), h("span", { class: "s", text: "@BotFather → /setinline → botni tanlang → istalgan matn yozing (masalan: E'lon). Yoqilguncha 2A yuboriladi. Yoqib bo'lgach, shu sahifani qayta oching." })])]));
@@ -5289,6 +5289,9 @@
       if (P.n === 4) { kids.push(numRow("need")); kids.push(numRow("ups")); kids.push(numRow("max")); }
       if (D.adId) kids.push(h("p", { class: "help shv-hint", text: P.fixed ? "Ko'rinish mashinalar soniga qarab o'zi tanlanadi" : P.multi ? "Yoqilganlari odamga taklif qilinadi, u o'zi tanlaydi" : "Ko'rinishi · " + P.list.length + " xil, yonga suring" }));
       kids.push(D.adId ? row : h("p", { class: "help", text: "Namuna ko'rsatish uchun kamida bitta faol e'lon kerak." }));
+      // 🖨 Yangi e'lon xabaridagi QR eslatma qatori
+      if (P.n === 6 && P.on) kids.push(h("div", { class: "ap-frow" + (D.qrtip ? " on" : ""), style: "margin-top:12px" }, [h("div", { class: "ap-ftxt" }, [h("span", { text: "Yangi e'lon xabarida «Mashina oynasiga QR qog'oz yopishtiring» eslatmasi" })]),
+        h("div", { class: "ap-fact" }, [apSwitch(D.qrtip, "QR qog'oz eslatmasi", function (on, cb) { setFeature("shr_qrtip", on, cb, "QR eslatmasi").then(function (ok) { if (ok) load(); }); })])]));
       return apCard(P.n + ". " + P.title, null, null, kids, "w2");
     }
     // Son: − / + yoki to'g'ridan-to'g'ri yozish

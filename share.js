@@ -39,6 +39,7 @@ const FEATURES = [
   { key: "shr_onup", group: "ulash", btn: "UP qilinganda ham «guruhlarga yuboring»", title: "🚀 E'lon UP qilinganda ham natija va «Guruhlarga yuborish» tugmasi boradi. Har kuni UP qiladiganga har safar emas, belgilangan kunda bir marta; orada — oddiy xabar", when: "e'lon tepaga ko'tarilganda" },
   { key: "shr_views", group: "ulash", btn: "Ilovadagi ko'rishlar sonini ko'rsatish", title: "👁 UP va ertasiga eslatma xabarida «ilovada N kishi ko'rdi» chiqsinmi. Ilovada odam ko'payganda yoqing (3 tadan kam bo'lsa baribir chiqmaydi)", when: "UP va eslatmada" },
   { key: "shr_poster", group: "ulash", btn: "Oynaga QR qog'oz (A4)", title: "🖨 Sotuvchi e'lonidan tayyor A4 varaq oladi: SOTILADI, narx, telefon va QR kod. Mashina oynasiga yopishtiradi, o'tkinchi skanerlasa — e'lon ochiladi", when: "sotuvchi so'raganda" },
+  { key: "shr_qrtip", group: "ulash", btn: "E'lon chiqqanda QR qog'oz haqida eslatma", title: "🖨 Yangi e'lon kanalga chiqqandagi xabarga «Mashina oynasiga QR qog'oz yopishtiring» qatori qo'shiladi. O'chirilsa — faqat tugmaning o'zi qoladi", when: "e'lon kanalga chiqqanda" },
   { key: "shr_compare", group: "ulash", btn: "«Qaysi birini olay?» (ovoz berish)", title: "🤔 Xaridor saqlaganlaridan 2–3 tasini belgilab, guruhiga solishtirma rasm va ovoz berish yuboradi", when: "ilovada «Saqlangan»" },
   { key: "shr_greet", group: "ulash", btn: "«Yangi mashina muborak!» kartasi", title: "🎉 Mashina olgan odamga chiroyli tabrik kartasi: ism, mashina va rasm. O'zi yoki do'sti yasaydi", when: "ilovada «Xizmatlar», botda /muborak" },
   { key: "shr_value", group: "ulash", btn: "Baholash kartasi", title: "🧮 Narx aniqlangach natijani rasm qilib do'stlarga yuborish. O'xshash e'lonlar kam bo'lsa — karta chiqmaydi", when: "mashina baholanganda" },
@@ -156,15 +157,36 @@ function createShare(d) {
     const out = []; for (const k of vm(6)) out.push({ k, name: POSTER.VARIANTS[k], img: "data:image/jpeg;base64," + (await POSTER.jpeg(k, posterData(ad), 640)).toString("base64") });
     return out;
   }
+  const pdfName = (ad, k) => `${String(ad.carDetails).normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "elon"}-${ad.id}${k ? "-" + POSTER.VARIANTS[k].replace(/'/g, "").replace(/[^A-Za-z0-9]+/g, "-") : ""}.pdf`;
+  const posterErr = (e) => { log("qog'oz:", e.description || e.message); return { ok: false, error: /blocked|initiate|chat not found/i.test(e.description || "") ? "Bot sizga yoza olmayapti. Avval botda /start bosing." : "Fayl tayyorlab bo'lmadi, qayta urinib ko'ring." }; };
+  // Botda: yoqilgan barcha dizaynlar birdaniga tayyor PDF bo'lib keladi — tanlash bosqichi yo'q, sotuvchi yoqqanini yuklab chiqaradi
+  async function sendPosters(chat, ad) {
+    const ks = vm(6); if (ks.length === 1) return sendPoster(chat, ad, ks[0]);
+    try {
+      const o = posterData(ad), files = [];
+      for (const k of ks) files.push({ k, pdf: await POSTER.pdf(k, o), th: await POSTER.jpeg(k, o, 320) }); // navbat bilan: xotira kam ketadi
+      const cap = `🖨 <b>Oynaga QR qog'oz tayyor</b> (A4, ${ks.length} xil dizayn)\n\n1. Yoqqan faylni bosib oching va yuklab oling.\n2. Printerdan yoki kopiya markazida chiqaring: A4, «Yotiq» (landscape).\n3. Oynaga ichkaridan, yozuvini tashqariga qaratib yopishtiring.\n4. Telefoningizda bir marta skanerlab ko'ring.\n\n<i>Narxni o'zgartirsangiz, qog'ozni qaytadan oling. QR eskirmaydi: doim hozirgi e'lonni ochadi.</i>`;
+      const extra = (i) => (i === files.length - 1 ? { caption: cap, parse_mode: "HTML" } : {});
+      try {
+        await bot.api.sendMediaGroup(chat, files.map((f, i) => ({ type: "document", media: new InputFile(f.pdf, pdfName(ad, f.k)), thumbnail: new InputFile(f.th, "t.jpg"), ...extra(i) })));
+      } catch (e) {
+        if (e.error_code !== 400 || /chat not found/i.test(e.description || "")) throw e; // to'plam qabul qilinmasa — bittalab
+        log("qog'oz to'plam:", e.description);
+        for (let i = 0; i < files.length; i++) await bot.api.sendDocument(chat, new InputFile(files[i].pdf, pdfName(ad, files[i].k)), extra(i));
+      }
+      await db.execute("INSERT INTO ad_share (ad_id, posters) VALUES (?, 1) ON DUPLICATE KEY UPDATE posters = posters + 1", [ad.id]).catch(() => {});
+      return { ok: true, n: files.length };
+    } catch (e) { return posterErr(e); }
+  }
   async function sendPoster(chat, ad, k, sample) {
     if (!POSTER.VARIANTS[k] || (!sample && !vm(6).includes(k))) return { ok: false, error: "Bu ko'rinish hozir yopiq" };
     try {
       const file = await POSTER.pdf(k, posterData(ad));
-      await bot.api.sendDocument(chat, new InputFile(file, `${String(ad.carDetails).normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "elon"}-${ad.id}.pdf`), { parse_mode: "HTML",
+      await bot.api.sendDocument(chat, new InputFile(file, pdfName(ad)), { parse_mode: "HTML",
         caption: `🖨 <b>Oynaga qog'oz tayyor</b> (A4, «${POSTER.VARIANTS[k]}»)\n\n1. Faylni printerdan yoki kopiya markazida chiqaring. «Yotiq» (landscape), A4.\n2. Oynaga ichkaridan, yozuvini tashqariga qaratib yopishtiring.\n3. O'zingiz telefoningizda bir marta skanerlab ko'ring.\n\n<i>Narxni o'zgartirsangiz, qog'ozni qaytadan oling. QR eskirmaydi: doim hozirgi e'lonni ochadi.</i>` });
       if (!sample) await db.execute("INSERT INTO ad_share (ad_id, posters) VALUES (?, 1) ON DUPLICATE KEY UPDATE posters = posters + 1", [ad.id]).catch(() => {});
       return { ok: true };
-    } catch (e) { log("qog'oz:", e.description || e.message); return { ok: false, error: /blocked|initiate|chat not found/i.test(e.description || "") ? "Bot sizga yoza olmayapti. Avval botda /start bosing." : "Fayl tayyorlab bo'lmadi, qayta urinib ko'ring." }; }
+    } catch (e) { return posterErr(e); }
   }
   async function reward(ad) {
     const x = (await visits([Number(ad.id)])).get(Number(ad.id)), want = Math.min(Math.floor(x.n / num("need")), num("max"));
@@ -217,7 +239,7 @@ function createShare(d) {
 
   // ---------- Xabarlar: rasm (yoki null) + matn. Yuborish, namuna va admin paneldagi ko'rinish — bittasi ----------
   function published(ad, k) {
-    const end = `\n\n<i>${isRent(ad) ? "Mashina band bo'lsa" : "Mashina sotilsa"} — «📂 Mening e'lonlarim» bo'limida belgilab qo'ying.</i>`;
+    const end = `${posterOn() && isAutoOn("shr_qrtip") ? "\n\n🖨 <b>Mashina oynasiga QR qog'oz yopishtiring:</b> ko'chada ko'rgan odam skanerlab, e'loningizni ochadi." : ""}\n\n<i>${isRent(ad) ? "Mashina band bo'lsa" : "Mashina sotilsa"} — «📂 Mening e'lonlarim» bo'limida belgilab qo'ying.</i>`;
     if (k === "C" && !rewardOn()) k = "B";
     if (k === "A") return { img: null, html: `🎉 <b>${esc(ad.carDetails)}</b> e'loningiz kanalga chiqdi!\n\n✅ E'lon berildi\n✅ Kanalga joylandi\n⬜️ <b>Guruhlarga yuborilmadi</b>\n\n${isRent(ad) ? "Mijoz" : "Xaridor"} tanishlar orasidan ham chiqishi mumkin. Hozir 3 ta guruhga yuboring: mahalla, ish, qarindoshlar 👇` + end };
     if (k === "C") return { img: "goal", o: { cur: 0, need: num("need"), ups: num("ups") }, html: `<b>Guruhlarga yuboring, ${num("ups")} ta bepul UP oling!</b>\n\nHavolangizdan ${num("need")} kishi kirsa, e'loningizni kanalda bepul yana tepaga chiqarasiz. O'zingiz a'zo bo'lgan guruhlarga yuboring 👇` + end };
@@ -398,7 +420,7 @@ function createShare(d) {
     return { inline_keyboard: rows.map((r) => r.filter((b) => b.callback_data !== "shr_mute")).filter((r) => r.length) };
   }
 
-  // 🖨 qog'oz: avval ko'rinishlar rasmi, tanlagach — PDF
+  // 🖨 qog'oz: barcha dizaynlar tayyor PDF bo'lib keladi (eski xabarlardagi «qrp:ID:X» tugmalari ham ishlaydi)
   bot.callbackQuery(/^qrp:(\d+)(?::([A-Z]))?$/, async (ctx) => {
     const ad = await one(Number(ctx.match[1])), k = ctx.match[2];
     if (!posterOn()) return ctx.answerCallbackQuery({ text: "Bu imkoniyat hozircha yopiq" }).catch(() => {});
@@ -406,13 +428,9 @@ function createShare(d) {
     if (busy.has(ctx.from.id)) return ctx.answerCallbackQuery({ text: "⏳ Tayyorlanmoqda..." }).catch(() => {});
     busy.add(ctx.from.id); await ctx.answerCallbackQuery({ text: "⏳ Tayyorlanmoqda..." }).catch(() => {});
     try {
-      const ks = vm(6);
-      if (k || ks.length === 1) { const r = await sendPoster(ctx.from.id, ad, k || ks[0]); if (!r.ok) await ctx.reply("❗️ " + r.error).catch(() => {}); return; }
-      const im = [], kb = new InlineKeyboard(), h = 495, w = 700, g = 24, cols = ks.length > 1 ? 2 : 1, rowsN = Math.ceil(ks.length / cols);
-      for (const x of ks) im.push(await sharp(await POSTER.jpeg(x, posterData(ad), 1123)).resize(w, h, { fit: "fill" }).toBuffer());
-      const buf = await sharp({ create: { width: cols * (w + g) + g, height: rowsN * (h + g) + g, channels: 3, background: "#cfd6e0" } }).composite(im.map((b, i) => ({ input: b, left: g + (i % cols) * (w + g), top: g + Math.floor(i / cols) * (h + g) }))).jpeg({ quality: 85 }).toBuffer();
-      ks.forEach((x, i) => kb.text(`${{ A: "🟦", B: "🟨", D: "🏷", C: "⬜️" }[x] || ""} ${POSTER.VARIANTS[x]}`, `qrp:${ad.id}:${x}`) && i % 2 && kb.row());
-      await ctx.replyWithPhoto(new InputFile(buf, "qogoz.jpg"), { caption: "🖨 <b>Mashina oynasiga QR qog'oz</b>\n\nO'tkinchi QR ni skanerlasa, e'loningiz barcha rasmlari bilan ochiladi. Qaysi birini chiqaramiz?", parse_mode: "HTML", reply_markup: kb });
+      await bot.api.sendChatAction(ctx.from.id, "upload_document").catch(() => {});
+      const r = k ? await sendPoster(ctx.from.id, ad, k) : await sendPosters(ctx.from.id, ad);
+      if (!r.ok) await ctx.reply("❗️ " + r.error).catch(() => {});
     } catch (e) { log("qog'oz:", e.description || e.message); await ctx.reply("❗️ Tayyorlab bo'lmadi, qayta urinib ko'ring.").catch(() => {}); } finally { busy.delete(ctx.from.id); }
   });
 
@@ -425,11 +443,11 @@ function createShare(d) {
   async function sampleAds() { const [r] = await db.execute("SELECT * FROM ads WHERE status = 'active' AND photoId IS NOT NULL AND photoId <> '' AND deal_type <> 'rent' ORDER BY id DESC LIMIT 3"); return r; }
   function sampleMsg(ad, n, k) {
     if (n >= 7) return { img: "social", o: { n, k }, ...social.sampleCaption(n) };
-    if (n === 1) return { ...published(ad, k), btns: ["📤 Guruhlarga yuborish", "👀 E'lonimni ko'rish"] };
+    if (n === 1) return { ...published(ad, k), btns: ["📤 Guruhlarga yuborish", ...(posterOn() ? ["🖨 Oynaga QR qog'oz"] : []), "👀 E'lonimni ko'rish"] };
     if (n === 2) return k === "B" ? { img: "card", html: groupCaption(ad), btns: ["📱 Batafsil va barcha rasmlar"] } : { img: null, html: `${esc(shareText(ad))}\n\n<u>${esc(appUrl(ad))}</u>`, btns: [] };
     if (n === 3) return { ...reminder(ad, k, DEMO), btns: ["📤 Guruhlarga yuborish", "🔕 Boshqa eslatmang"] };
     if (n === 6) return { img: "poster", o: { k }, html: { A: "Yo'l belgisiga o'xshaydi, telefon — davlat raqami shaklida.", B: "Uzoqdan eng yaxshi ko'zga tashlanadi.", D: "Narx yorliqda. Bo'yoq kamroq ketadi.", C: "Oddiy printerda chiqadi, bo'yoq eng kam ketadi." }[k], btns: [], file: true };
-    if (n === 5) return { ...upped(ad, k, DEMO), btns: ["📤 Guruhlarga yuborish", "👀 E'lonimni ko'rish"] };
+    if (n === 5) return { ...upped(ad, k, DEMO), btns: ["📤 Guruhlarga yuborish", ...(posterOn() ? ["🖨 Oynaga QR qog'oz"] : []), "👀 E'lonimni ko'rish"] };
     return { ...rewardMsg(ad, num("need"), num("ups")), btns: ["🚀 Hozir ko'tarish", "🕖 Keyinroq"], app: k === "B" };
   }
   async function stats() {
@@ -444,7 +462,7 @@ function createShare(d) {
   }
   async function adminInfo() {
     const ad = await sampleAd();
-    return { ok: true, views: isAutoOn("shr_views"), inline: await inlineReady(true), adId: ad ? ad.id : null, stats: await stats().catch(() => null),
+    return { ok: true, views: isAutoOn("shr_views"), qrtip: isAutoOn("shr_qrtip"), inline: await inlineReady(true), adId: ad ? ad.id : null, stats: await stats().catch(() => null),
       nums: Object.keys(NUMS).map((k) => ({ key: k, val: num(k), min: NUMS[k][1], max: NUMS[k][2], label: NUMS[k][3], unit: NUMS[k][4] })),
       parts: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => { const V = VARIANTS[n], f = FEATURES.find((x) => x.key === V.key); return { n, title: V.title, key: V.key, on: isAutoOn(V.key), multi: !!V.multi, fixed: !!V.fixed, sub: plain(f.title).replace(/^\S+\s/, ""), cur: v(n),
         list: Object.keys(V.list).map((k) => { const m = ad ? sampleMsg(ad, n, k) : null; return { k, name: V.list[k], img: m && m.img ? `/share-prev/${n}${k}.jpg?a=${ad.id}&t=${num("need")}-${num("ups")}-${isAutoOn("shr_views") ? 1 : 0}` : null, html: m ? m.html : "", btns: m ? m.btns : [], app: !!(m && m.app) }; }) }; }) };
@@ -522,6 +540,6 @@ function createShare(d) {
     await ctx.reply(`📤 <b>Ulashish</b>\n\n🎁 Havoladan <b>${num("need")} kishi</b> kirsa — <b>${num("ups")} ta</b> bepul UP (bitta e'longa ko'pi bilan ${num("max")} marta)${rewardOn() ? "" : " · ⛔️ o'chiq"}\n` +
       (s ? `\n📊 <b>30 kun:</b> ${s.sent} ta xabar · ${s.ads} ta e'lon havolasidan ${s.visits} kishi kirdi · ${s.rewards} marta mukofot\n` : "") + "\n<i>Boshqa sozlamalar: admin panel → 📤 Ulashish</i>", { parse_mode: "HTML" });
   });
-  return { social, ensure, onPublished, onUp, upKb, prepare, onInline, hit, qrHit, posterOn, posterPreviews, sendPoster, tick, forAds, inlineReady, shareUrl, adminInfo, previewImage, setVariant, setNum, sendSample, botView, linkOn, rewardOn, v, num, on: () => isAutoOn("shr_msg") || linkOn(), image };
+  return { social, ensure, onPublished, onUp, upKb, prepare, onInline, hit, qrHit, posterOn, posterPreviews, sendPoster, sendPosters, tick, forAds, inlineReady, shareUrl, adminInfo, previewImage, setVariant, setNum, sendSample, botView, linkOn, rewardOn, v, num, on: () => isAutoOn("shr_msg") || linkOn(), image };
 }
 module.exports = { createShare, FEATURES, VARIANTS, NUMS };
