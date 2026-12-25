@@ -1,6 +1,6 @@
 // =====================================================================
 // 🖨 OYNAGA QR QOG'OZ: e'londan A4 (yotiq) varaq — SOTILADI, narx, telefon va QR kod
-//   A — rangli (qizil), C — oq-qora (oddiy printer uchun). QR → ilovada shu e'lon (startapp=qr_ID)
+//   A — yo'l belgisi, B — sariq, D — narx yorlig'i, C — oq-qora (oddiy printer uchun). QR → ilovada shu e'lon (startapp=qr_ID)
 //   Tashqi kutubxona kerak emas: QR va PDF shu faylda yasaladi, rasm — sharp bilan
 // =====================================================================
 const sharp = require("sharp");
@@ -58,22 +58,68 @@ function qrSvg(text, x, y, size) {
   return `<g transform="translate(${x},${y}) scale(${k})"><rect width="${n}" height="${n}" fill="#fff"/><path d="${p}" fill="#000" shape-rendering="crispEdges"/></g>`;
 }
 
+// Chiroyli QR: yumshoq kataklar, rangli burchak belgilari (burchak belgisi yumaloqlansa ba'zi skanerlar o'qimaydi — sinovda tekshirilgan), o'rtada kichik logotip (M daraja 15% gacha yopilishni ko'taradi)
+function qrPretty(text, x, y, size, ink = "#0f1a2b", mark = "#1667d9") {
+  const M = qrMatrix(text), n = M.length, k = size / (n + 4), mid = (n - 1) / 2, R = 2.6; // 2 katak ichki hoshiya, qolgani oq panel hisobidan
+  const eye = (i, j) => (i < 7 && j < 7) || (i >= n - 7 && j < 7) || (i < 7 && j >= n - 7), hole = (i, j) => Math.abs(i - mid) < R && Math.abs(j - mid) < R;
+  const on = (i, j) => i >= 0 && j >= 0 && i < n && j < n && M[j][i] && !eye(i, j) && !hole(i, j);
+  let p = "";
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (on(i, j)) {
+    p += `<rect x="${i}" y="${j}" width="1" height="1" rx=".22"/>`;
+    if (on(i + 1, j)) p += `<rect x="${i + 0.5}" y="${j}" width="1" height="1"/>`;
+    if (on(i, j + 1)) p += `<rect x="${i}" y="${j + 0.5}" width="1" height="1"/>`;
+  }
+  const E = (i, j) => `<rect x="${i + 0.5}" y="${j + 0.5}" width="6" height="6" fill="none" stroke="${ink}" stroke-width="1"/><rect x="${i + 2}" y="${j + 2}" width="3" height="3"  fill="${mark}"/>`;
+  const c = mid + 0.5;
+  return `<g transform="translate(${x},${y}) scale(${k}) translate(2,2)"><g fill="${ink}">${p}</g>${E(0, 0)}${E(n - 7, 0)}${E(0, n - 7)}
+    <g transform="translate(${c - 2.1},${c - 2.1}) scale(${4.2 / 64})"><rect width="64" height="64" rx="17" fill="${mark}"/><g fill="#fff"><path d="M15 37L20 25.5Q21.5 22 25.5 22H38.5Q42.5 22 44 25.5L49 37Z"/><rect x="10" y="33" width="44" height="13" rx="5"/><circle cx="20" cy="46" r="5"/><circle cx="44" cy="46" r="5"/></g><path d="M22.5 26Q23.2 24.6 25 24.6H31V33H19.8ZM33 24.6H39Q40.8 24.6 41.5 26L44.2 33H33Z" fill="${mark}"/></g></g>`;
+}
+
 // ---------- Varaq ----------
 const W = 1123, H = 794; // A4 yotiq, 96 dpi birlikda
-const VARIANTS = { A: "Rangli", C: "Oq-qora" };
+const VARIANTS = { A: "Yo'l belgisi", B: "Sariq", D: "Narx yorlig'i", C: "Oq-qora" };
 // o: { word, car, spec, price, phone, url, bot }
 function sheetSvg(kind, o) {
-  const { T, fit, F } = require("./postcard2").util, bw = kind === "C";
-  const big = (x, y, s, maxW, size, min, fill, a = "start") => { const f = fit(s, maxW, size, min, 800); return T(x, y - (size - f.sz) * 0.36, f.t, { size: f.sz, w: 800, fill, a, ls: -f.sz * 0.012 }); };
-  const red = bw ? "#000" : "#d92d20", ink = bw ? "#000" : "#0f1a2b", qs = 334, qx = W - 40 - qs, left = 48, lw = qx - left - 24;
-  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="${F}"><rect width="${W}" height="${H}" fill="#fff"/>`;
-  if (bw) s += `<rect x="22" y="22" width="${W - 44}" height="${H - 44}" fill="none" stroke="#000" stroke-width="8"/><rect x="48" y="204" width="${W - 96}" height="8"/><rect x="48" y="604" width="${W - 96}" height="8"/>`;
-  else s += `<rect width="${W}" height="204" fill="${red}"/><rect y="604" width="${W}" height="190" fill="${ink}"/>`;
-  s += big(W / 2, bw ? 170 : 166, o.word, 1000, bw ? 168 : 184, 90, bw ? "#000" : "#fff", "middle");
-  s += big(left, 290, o.car, lw, 62, 34, ink) + big(left, 344, o.spec, lw, 32, 20, bw ? "#000" : "#3b4a60") + big(left, 520, o.price, lw, 172, 56, red);
-  s += qrSvg(o.url, qx, 218, qs) + T(qx + qs / 2, 566, "Barcha rasmlar:", { size: 25, w: 700, fill: ink, a: "middle" }) + T(qx + qs / 2, 594, o.bot, { size: 25, w: 700, fill: ink, a: "middle" });
-  s += big(W / 2, 746, o.phone, 1030, 136, 80, bw ? "#000" : "#fff", "middle");
-  return s + "</svg>";
+  const { T, fit, F } = require("./postcard2").util;
+  const room = (s, w) => w * (1 + 0.17 * (String(s).replace(/[^A-Za-z']/g, "").length / Math.max(1, String(s).length))); // fit harflar enini ortiqcha hisoblaydi, raqamlarnikini emas
+  const big = (x, y, s, maxW, size, min, fill, a = "start", w = 800) => { const f = fit(s, room(s, maxW), size, min, w); return T(x, y - (size - f.sz) * 0.3, f.t, { size: f.sz, w, fill, a, ls: -f.sz * 0.018 }); };
+  // Telefon — avtomobil raqami shaklida: | 90 | 540 22 20 |
+  const plate = (x, y, w, h, ink = "#0f1a2b", bg = "#fff") => {
+    const m = /^(\d\d) (\d{3} \d\d \d\d)$/.exec(o.phone), st = 9, cy = y + h / 2, sz = h * 0.66;
+    let r = `<rect x="${x + st / 2}" y="${y + st / 2}" width="${w - st}" height="${h - st}" rx="${h * 0.17}" fill="${bg}" stroke="${ink}" stroke-width="${st}"/>`;
+    if (!m) return r + big(x + w / 2, cy + sz * 0.36, o.phone, w - 80, sz, 60, ink, "middle");
+    const cw = h * 1.12;
+    return r + `<rect x="${x + cw}" y="${y + st}" width="7" height="${h - st * 2}" fill="${ink}"/>` + big(x + cw / 2 + 4, cy + sz * 0.36, m[1], cw - 40, sz, 60, ink, "middle") + big(x + cw + (w - cw) / 2, cy + sz * 0.36, m[2], w - cw - 70, sz, 60, ink, "middle");
+  };
+  const qr = (x, y, w, ink, mark, cap = "#0f1a2b", sub = "#4a596f", extra = "") => `<rect x="${x}" y="${y}" width="${w}" height="${w + 84}" rx="34" fill="#fff"${extra}/>${qrPretty(o.url, x + 8, y + 8, w - 16, ink, mark)}${T(x + w / 2, y + w + 24, "Skanerlang", { size: 34, w: 800, fill: cap, a: "middle" })}${T(x + w / 2, y + w + 58, "barcha rasmlar ochiladi", { size: 22, w: 600, fill: sub, a: "middle" })}`;
+  const wrap = (bg, body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="${F}"><rect width="${W}" height="${H}" fill="${bg}"/>${body}</svg>`;
+  const word = o.word.charAt(0) + o.word.slice(1).toLowerCase();
+  const brand = (x, y, fill, a = "start") => T(x, y, o.bot, { size: 24, w: 700, fill, a });
+  if (kind === "A") {
+    return wrap("#1157b8", `<rect x="24" y="24" width="${W - 48}" height="${H - 48}" rx="46" fill="none" stroke="#fff" stroke-width="9"/>
+      ${big(72, 176, word, 620, 142, 60, "#fff")}<rect x="74" y="208" width="620" height="6" fill="#fff"/>
+      ${big(72, 282, o.car, 620, 60, 32, "#fff")}${big(72, 328, o.spec, 620, 31, 20, "#cfe1ff", "start", 600)}${big(70, 482, o.price, 625, 156, 60, "#ffd23f")}
+      ${qr(728, 56, 336, "#0d2d69", "#1157b8")}${brand(896, 507, "#cfe1ff", "middle")}${plate(72, 528, 979, 198)}`);
+  }
+  if (kind === "B") {
+    return wrap("#ffc81f", `<path d="M0 640H${W}V${H}H0Z" fill="#17181c"/><path d="M0 654H${W}" stroke="#ffc81f" stroke-width="0"/>
+      ${qr(60, 56, 330, "#17181c", "#17181c", "#17181c")}
+      ${big(436, 186, word, 630, 146, 60, "#17181c")}${big(438, 262, o.car, 626, 58, 32, "#17181c")}${big(438, 308, o.spec, 626, 31, 20, "#5a4300", "start", 600)}${big(432, 474, o.price, 636, 166, 60, "#17181c")}
+      ${plate(60, 534, 1003, 208, "#17181c")}`);
+  }
+  if (kind === "D") {
+    const f = fit(o.price, room(o.price, 510), 138, 44, 800);
+    return wrap("#f4efe6", `${big(64, 170, word, 620, 140, 60, "#0f1a2b")}${big(66, 244, o.car, 620, 58, 32, "#0f1a2b")}${big(66, 290, o.spec, 620, 31, 20, "#5b6472", "start", 600)}
+      <path d="M96 418C58 380 40 340 -10 326" fill="none" stroke="#0f1a2b" stroke-width="6" stroke-linecap="round"/>
+      <g transform="rotate(-3 380 420)"><path d="M150 326H672Q700 326 700 354V494Q700 522 672 522H150Q138 522 129 513L64 440Q50 424 64 408L129 335Q138 326 150 326Z" fill="#e0342b"/><circle cx="118" cy="424" r="19" fill="#f4efe6"/><circle cx="118" cy="424" r="19" fill="none" stroke="#9c1b14" stroke-width="5"/>${T(420, 424 + f.sz * 0.36, f.t, { size: f.sz, w: 800, fill: "#fff", a: "middle", ls: -f.sz * 0.018 })}</g>
+      ${qr(736, 44, 340, "#0f1a2b", "#b3201a")}${brand(906, 502, "#5b6472", "middle")}
+      <rect x="0" y="566" width="${W}" height="${H - 566}" fill="#0f1a2b"/>${big(W / 2, 728, o.phone, 1010, 138, 80, "#fff", "middle")}`);
+  }
+  // C — oq-qora: bo'yoq kam ketadi
+  return wrap("#fff", `<rect x="26" y="26" width="${W - 52}" height="${H - 52}" rx="40" fill="none" stroke="#000" stroke-width="7"/>
+    ${big(70, 172, word, 620, 142, 60, "#000")}<rect x="72" y="204" width="620" height="6" fill="#000"/>
+    ${big(70, 278, o.car, 620, 58, 32, "#000")}${big(70, 324, o.spec, 620, 31, 20, "#000", "start", 600)}${big(68, 480, o.price, 625, 158, 60, "#000")}
+    ${qr(728, 52, 336, "#000", "#000", "#000", "#000", ' stroke="#000" stroke-width="5"')}${brand(896, 504, "#000", "middle")}${plate(70, 526, 983, 200, "#000")}`);
 }
 async function jpeg(kind, o, width) {
   // density: SVG ni kerakli o'lchamda chizadi (kattalashtirilgan rasm emas — harflar aniq chiqadi)
@@ -97,4 +143,4 @@ async function pdf(kind, o) { // 200 dpi — A4 uchun yetarli, xotirani ko'p olm
   const jpg = await jpeg(kind, o, 2339), m = await sharp(jpg).metadata();
   return pdfFromJpeg(jpg, m.width, m.height);
 }
-module.exports = { VARIANTS, qrMatrix, qrSvg, sheetSvg, jpeg, pdf };
+module.exports = { VARIANTS, qrMatrix, qrSvg, qrPretty, sheetSvg, jpeg, pdf };

@@ -3252,7 +3252,7 @@ AUTO_POSTS.push({ key: "som_price", group: "tizim", btn: "So'mda narx", title: "
 AUTO_POSTS.push({ key: "import", group: "tizim", btn: "Import (forward)", title: "📥 Boshqa kanaldagi e'lonni botga forward qilsangiz — o'qib, tekshirib, kanalga joylashga tayyorlaydi (/import)", when: "forward qilganingizda" });
 // 📤 Ulashish: sotuvchini e'lonini guruhlarga yuborishga undash (share.js)
 const share = require("./share").createShare({ db, bot, ADMIN_ID, InlineKeyboard, InputFile, isAutoOn, getSetting: (k) => botSettings.get(k), setSetting: (k, v) => setBotSetting(k, v),
-  appLink: (p) => miniAppLink(p), postLink: (id) => channelPostLink(id), price: (ad) => priceTxt(ad), priceShort: (ad) => priceTxt(ad, "short"), botName: BOT_LINK_USERNAME, estimate: (o) => estimateCarPrice(o),
+  appLink: (p) => miniAppLink(p), postLink: (id) => channelPostLink(id), price: (ad) => priceTxt(ad), priceShort: (ad) => priceTxt(ad, "short"), botName: BOT_LINK_USERNAME, webappUrl: WEBAPP_URL, estimate: (o) => estimateCarPrice(o),
   model: (id) => { const m = catalog.modelById(Number(id)); return m ? { id: m.id, name: m.name, title: catalog.carName(m.brandName, m.name) } : null; }, mileage: (ad) => mileageTxt(ad), storeChat: LOG_CHANNEL_ID,
   photo: async (fid) => { const f = await bot.api.getFile(fid); return downloadBuffer(`https://api.telegram.org/file/bot${process.env.BOT_TOKEN}/${f.file_path}`); },
   useFreeUp: (o) => useFreeUp(o), refreshAdmin: (ctx) => { autoPage = 6; return showAutoPosts(ctx); }, paused: () => isMaintenance(), log: (t) => console.log(t) });

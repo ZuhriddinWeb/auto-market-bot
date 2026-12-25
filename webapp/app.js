@@ -2737,17 +2737,45 @@
     });
   }
 
-  // 📤 E'lonni guruhlarga yuborish: inline rejim bo'lsa — rasmli e'lon, bo'lmasa — matn va havola
-  function shareMyAd(id, btn) {
-    if (btn) btn.disabled = true;
-    api("/api/my/ads/" + id + "/share").then(function (r) {
-      if (btn) btn.disabled = false;
-      if (!r.ok) return toast(r.error || "Xatolik");
-      if (r.inline && !isNativeApp && tg && tg.switchInlineQuery) {
-        try { if (!tg.isVersionAtLeast || tg.isVersionAtLeast("6.7")) return tg.switchInlineQuery(r.inline, ["users", "groups", "channels"]); } catch (e) {}
-      }
-      openLink(r.url);
+  // 📤 Guruhga yuborish. Yangi Telegram: tayyor xabar oynasi (chat tanlanadi — ketadi). Eski: inline yoki havola
+  function canShareMsg() { return !isNativeApp && tg && tg.shareMessage && tg.isVersionAtLeast && tg.isVersionAtLeast("8.0"); }
+  function sendVia(r, onSent) {
+    if (r.msgId && canShareMsg()) { try { tg.shareMessage(r.msgId, function (ok) { if (ok && onSent) onSent(); }); return "msg"; } catch (e) {} }
+    if (r.inline && !isNativeApp && tg && tg.switchInlineQuery && (!tg.isVersionAtLeast || tg.isVersionAtLeast("6.7"))) { try { tg.switchInlineQuery(r.inline, ["users", "groups", "channels"]); return "inline"; } catch (e) {} }
+    if (r.url) { openLink(r.url); return "url"; }
+    return null;
+  }
+  function shareMyAd(id) { go("/share/" + id); }
+  // Yuborish sahifasi: botdagi «📤 Guruhlarga yuborish» ham shu yerga ochiladi, oyna o'zi chiqadi
+  function screenShare(m, query, isCard) {
+    var id = Number(m[1]), alive = true, sent = 0, first = null, busy = false;
+    var body = h("div"); app.appendChild(h("h1", { class: "page", text: isCard ? "Do'stlarga yuborish" : "Guruhlarga yuborish" })); app.appendChild(body); body.appendChild(skeletonCards(1));
+    function prep() { return api("/api/share/prepare", { json: isCard ? { card: id } : { ad: id } }); }
+    function open(btn, ready) {
+      if (busy) return; busy = true; if (btn) { btn.disabled = true; btn.classList.add("busy"); }
+      (ready ? Promise.resolve(ready) : prep()).then(function (r) { // har safar yangi tayyor xabar
+        busy = false; if (btn) { btn.disabled = false; btn.classList.remove("busy"); }
+        if (!alive) return; if (!r.ok) return toast(r.error || "Xatolik");
+        if (!sendVia(r, function () { sent++; haptic("success"); draw(); })) toast("Telegram'ni yangilang va qayta urinib ko'ring");
+      });
+    }
+    function draw() {
+      body.innerHTML = "";
+      var easy = first.msgId && canShareMsg(), goal = 3;
+      if (first.title) body.appendChild(h("div", { class: "group shs-ad" }, [first.photo ? h("img", { src: first.photo, alt: "" }) : null, h("div", null, [h("b", { text: first.title }), h("div", { class: "p", text: first.price || "" })])]));
+      if (!isCard && easy) body.appendChild(h("div", { class: "shs-dots", "aria-label": sent + " ta chatga yuborildi" }, ["Mahalla", "Ish", "Qarindoshlar"].map(function (t, i) { var on = i < sent; return h("div", { class: on ? "on" : "" }, [h("i", { text: on ? "✓" : String(i + 1) }), h("span", { text: t })]); })));
+      body.appendChild(h("p", { class: "page-sub shs-t", text: easy ? (sent === 0 ? "Guruhni tanlang, xabar o'zi ketadi." : sent < goal && !isCard ? "✅ Yuborildi! Yana bitta guruhga yuboring." : "🎉 Zo'r, yuborildi! Xohlasangiz, yana yuborishingiz mumkin.") : "1. Pastdagi tugmani bosib, guruhni tanlang.\n2. Yozish joyi tepasida chiqqan rasmni bosing, xabar ketadi." }));
+      body.appendChild(h("div", { class: "actions" }, [
+        h("button", { type: "button", class: "btn", text: sent ? "📤 Yana yuborish" : "📤 Guruhni tanlash", onclick: function () { haptic("select"); open(this); } }),
+        first.url ? h("button", { type: "button", class: "btn ghost", text: "🔗 Havola bilan yuborish", onclick: function () { openLink(first.url); } }) : null,
+      ]));
+    }
+    prep().then(function (r) {
+      if (!alive) return; body.innerHTML = "";
+      if (!r.ok) return body.appendChild(emptyState("Yuborib bo'lmaydi", r.error || "", "Mening e'lonlarim", function () { go("/my"); }, "send"));
+      first = r; draw(); if (r.msgId && canShareMsg()) open(null, r);
     });
+    return function () { alive = false; };
   }
   // 🖨 Mashina oynasiga QR qog'oz: ko'rinishni tanlash → PDF botdagi chatga keladi
   function posterSheet(id, qr) {
@@ -4287,7 +4315,7 @@
     });
   }
   function cardSheet(r, title) {
-    var canInline = r.inline && !isNativeApp && tg && tg.switchInlineQuery && (!tg.isVersionAtLeast || tg.isVersionAtLeast("6.7"));
+    var canInline = !isNativeApp && (canShareMsg() || (r.inline && tg && tg.switchInlineQuery && (!tg.isVersionAtLeast || tg.isVersionAtLeast("6.7"))));
     function toChat(btn) {
       btn.disabled = true;
       api("/api/cards/" + r.id + "/chat", { json: {} }).then(function (q) { btn.disabled = false; if (!q.ok) return toast(q.error || "Xatolik"); haptic("success"); closeSheet(); toast(q.inline ? "✅ Karta botdagi chatingizga yuborildi" : "✅ Karta botdagi chatingizda. Uni guruhga yo'naltiring"); });
@@ -4295,7 +4323,10 @@
     openSheet(title, [
       h("img", { class: "card-prev", src: r.img, alt: title }),
       h("div", { class: "actions" }, [
-        h("button", { type: "button", class: "btn", text: "📤 Do'stlarga yuborish", onclick: function () { if (!canInline) return toChat(this); try { tg.switchInlineQuery(r.inline, ["users", "groups", "channels"]); } catch (e) { toChat(this); } } }),
+        h("button", { type: "button", class: "btn", text: "📤 Do'stlarga yuborish", onclick: function () {
+          var b = this; if (!canInline) return toChat(b); b.disabled = true;
+          api("/api/share/prepare", { json: { card: r.id } }).then(function (q) { b.disabled = false; if (!q.ok || !sendVia(q, function () { haptic("success"); toast("✅ Yuborildi"); })) toChat(b); });
+        } }),
         canInline ? h("button", { type: "button", class: "btn ghost", text: "Botdagi chatimga olish", onclick: function () { toChat(this); } }) : null,
       ]),
     ]);
@@ -6266,6 +6297,8 @@
     [/^\/vip\/(\d+)$/, screenVip, { parent: "/my" }],
     [/^\/promo\/(urgent|top|vip|premium)\/(\d+)$/, screenPromoRoute, { parent: "/my" }],
     [/^\/services$/, screenServices, { tab: "services" }],
+    [/^\/share\/(\d+)$/, screenShare, { parent: "/my" }],
+    [/^\/send\/(\d+)$/, function (m, q) { return screenShare(m, q, true); }, { parent: "/" }],
     [/^\/compare$/, screenCompare, { parent: "/saved" }],
     [/^\/cmp\/(\d+)$/, screenCmp, { parent: "/" }],
     [/^\/muborak$/, screenGreet, { parent: "/services" }],

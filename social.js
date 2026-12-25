@@ -159,7 +159,7 @@ function createSocial(d) {
   // Botdagi chatga: inline bo'lsa «Do'stlarga yuborish» tugmasi bilan, bo'lmasa — yo'naltirish uchun tayyor holda
   async function toChat(uid, c) {
     const inl = await d.inlineReady();
-    if (inl) await bot.api.sendPhoto(uid, c.file_id, { caption: "✅ <b>Karta tayyor.</b> Do'stlaringizga yoki guruhga yuboring 👇", parse_mode: "HTML", reply_markup: new InlineKeyboard().add({ text: "📤 Do'stlarga yuborish", switch_inline_query_chosen_chat: { query: "k" + c.id, allow_user_chats: true, allow_group_chats: true, allow_channel_chats: true } }) });
+    if (inl) await bot.api.sendPhoto(uid, c.file_id, { caption: "✅ <b>Karta tayyor.</b> Do'stlaringizga yoki guruhga yuboring 👇", parse_mode: "HTML", reply_markup: d.webappUrl ? new InlineKeyboard().webApp("📤 Do'stlarga yuborish", `${d.webappUrl}/#/send/${c.id}`) : new InlineKeyboard().add({ text: "📤 Do'stlarga yuborish", switch_inline_query_chosen_chat: { query: "k" + c.id, allow_user_chats: true, allow_group_chats: true, allow_channel_chats: true } }) });
     else {
       await bot.api.sendPhoto(uid, c.file_id, { caption: caption(c), parse_mode: "HTML", reply_markup: publicKb(c, null) });
       await bot.api.sendMessage(uid, "👆 Shu xabarni guruhga yoki do'stingizga <b>yo'naltiring</b> (forward).", { parse_mode: "HTML" }).catch(() => {});

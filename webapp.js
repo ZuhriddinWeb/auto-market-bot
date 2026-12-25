@@ -2149,6 +2149,14 @@ function startWebApp(deps) {
       if (r.ok && !b.sample) logLine(u, `🖥 Admin (ilova): ulashish — ${b.part ? `${int(b.part)}${b.v} ko'rinishi` : `${b.num} = ${r.val}`}`, null, 0);
       sendJson(s, r.ok ? 200 : 400, r);
     }],
+    // 📤 Tayyor xabar: Telegram'ning «kimga yuborasiz» oynasi uchun (WebApp.shareMessage)
+    ["POST", /^\/api\/share\/prepare$/, async (q, s, u) => {
+      const b = (await readJson(q)) || {}, S = deps.share, ad = int(b.ad), cd = int(b.card);
+      if (!S || (!ad && !cd)) return sendJson(s, 400, { ok: false, error: "Noto'g'ri so'rov" });
+      const r = await S.prepare(u.id, { ad, card: cd });
+      if (r.ok && ad) { const [[a]] = await db.execute("SELECT * FROM ads WHERE id = ?", [ad]); r.photo = a ? card(a, new Map(), null).photo : null; logLine(u, `📤 «Guruhlarga yuborish» oynasi (ID: ${ad})`, `shr:${ad}`); }
+      sendJson(s, r.ok ? 200 : 400, r);
+    }],
     // 📤 Sotuvchi e'lonini guruhga yuboradi: inline rejim bo'lsa rasmli, bo'lmasa matn va havola
     // 🎴 Kartalar: solishtirish, tabrik, baholash (social.js)
     ["POST", /^\/api\/cards$/, async (q, s, u) => {
@@ -2281,7 +2289,7 @@ function startWebApp(deps) {
         return res.end(buf);
       }
       // 📤 Admin → Ulashish: ko'rinishlar namunasi (oxirgi faol e'lon rasmi bilan)
-      const sv = req.method === "GET" && p.match(/^\/share-prev\/([1-9][ABC])\.jpg$/);
+      const sv = req.method === "GET" && p.match(/^\/share-prev\/([1-9][A-D])\.jpg$/);
       if (sv) {
         const buf = deps.share ? await deps.share.previewImage(sv[1]).catch((e) => { console.error("📤 namuna:", e.message); return null; }) : null;
         if (!buf) { res.writeHead(404); return res.end(); }

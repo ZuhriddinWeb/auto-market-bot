@@ -53,14 +53,14 @@ function createShare(d) {
   const linkOn = () => isAutoOn("shr_link");
   const rewardOn = () => linkOn() && isAutoOn("shr_reward");
   // multi bo'limda — yoqilgan harflar («AC»)
-  const vm = (n) => { const all = Object.keys(VARIANTS[n].list), x = String(getSetting("share:v" + n) || ""), on = all.filter((k) => x.includes(k)); return on.length ? on : all; };
+  const vm = (n) => { const all = Object.keys(VARIANTS[n].list), x = String(getSetting(n === 6 ? "share:poster" : "share:v" + n) || ""), on = all.filter((k) => x.includes(k)); return on.length ? on : all; };
   const v = (n) => { if (VARIANTS[n].multi) return vm(n).join(""); const x = getSetting("share:v" + n); return VARIANTS[n].list[x] ? x : "B"; };
   const store = async (buf) => { // rasmni Telegram'ga yuklab file_id olish: xabar darrov o'chiriladi, file_id qoladi
     const chat = d.storeChat || ADMIN_ID, m = await bot.api.sendPhoto(chat, new InputFile(buf, "karta.jpg"), { disable_notification: true });
     bot.api.deleteMessage(chat, m.message_id).catch(() => {}); return m.photo[m.photo.length - 1].file_id;
   };
   const social = require("./social").createSocial({ db, bot, ADMIN_ID, InlineKeyboard, InputFile, isAutoOn, appLink: d.appLink, botName: d.botName || "arzonida_bot", photo: d.photo, store, mileage: d.mileage,
-    price: (ad) => plain((d.priceShort || d.price)(ad)), inlineReady: () => inlineReady(), styles: (n) => vm(n), style: (n) => v(n), model: d.model, estimate: d.estimate });
+    price: (ad) => plain((d.priceShort || d.price)(ad)), webappUrl: d.webappUrl, inlineReady: () => inlineReady(), styles: (n) => vm(n), style: (n) => v(n), model: d.model, estimate: d.estimate });
   const isRent = (ad) => ad.deal_type === "rent";
   const doing = (ad) => (isRent(ad) ? "Mashinamni ijaraga beraman" : ad.nasiya_json ? "Mashinamni nasiyaga ham sotaman" : "Mashinamni sotyapman");
   const priceOf = (ad) => plain(d.price(ad));
@@ -88,6 +88,8 @@ function createShare(d) {
   function shareText(ad) { return `🚗 ${doing(ad)}: ${nameOf(ad)}, ${priceOf(ad)}, ${ad.region}. Tanishlaringizga ham ayting 🙏`; }
   const shareUrl = (ad) => `https://t.me/share/url?url=${encodeURIComponent(appUrl(ad))}&text=${encodeURIComponent(shareText(ad))}`;
   async function addShareBtn(kb, ad, text = "📤 Guruhlarga yuborish") {
+    // Ilova sahifasi Telegram'ning tayyor «kimga yuborasiz» oynasini ochadi: chatni tanlaydi — xabar ketadi, rasmni bosish shart emas
+    if (v(2) === "B" && d.webappUrl && (await inlineReady())) return kb.webApp(text, `${d.webappUrl}/#/share/${ad.id}`);
     if (v(2) === "B" && (await inlineReady())) return kb.add({ text, switch_inline_query_chosen_chat: { query: "e" + ad.id, allow_user_chats: true, allow_group_chats: true, allow_channel_chats: true } });
     return kb.url(text, shareUrl(ad));
   }
@@ -159,7 +161,7 @@ function createShare(d) {
     try {
       const file = await POSTER.pdf(k, posterData(ad));
       await bot.api.sendDocument(chat, new InputFile(file, `${String(ad.carDetails).normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "elon"}-${ad.id}.pdf`), { parse_mode: "HTML",
-        caption: `🖨 <b>Oynaga qog'oz tayyor</b> (A4, ${POSTER.VARIANTS[k].toLowerCase()})\n\n1. Faylni printerdan yoki kopiya markazida chiqaring. «Yotiq» (landscape), A4.\n2. Oynaga ichkaridan, yozuvini tashqariga qaratib yopishtiring.\n3. O'zingiz telefoningizda bir marta skanerlab ko'ring.\n\n<i>Narxni o'zgartirsangiz, qog'ozni qaytadan oling. QR eskirmaydi: doim hozirgi e'lonni ochadi.</i>` });
+        caption: `🖨 <b>Oynaga qog'oz tayyor</b> (A4, «${POSTER.VARIANTS[k]}»)\n\n1. Faylni printerdan yoki kopiya markazida chiqaring. «Yotiq» (landscape), A4.\n2. Oynaga ichkaridan, yozuvini tashqariga qaratib yopishtiring.\n3. O'zingiz telefoningizda bir marta skanerlab ko'ring.\n\n<i>Narxni o'zgartirsangiz, qog'ozni qaytadan oling. QR eskirmaydi: doim hozirgi e'lonni ochadi.</i>` });
       if (!sample) await db.execute("INSERT INTO ad_share (ad_id, posters) VALUES (?, 1) ON DUPLICATE KEY UPDATE posters = posters + 1", [ad.id]).catch(() => {});
       return { ok: true };
     } catch (e) { log("qog'oz:", e.description || e.message); return { ok: false, error: /blocked|initiate|chat not found/i.test(e.description || "") ? "Bot sizga yoza olmayapti. Avval botda /start bosing." : "Fayl tayyorlab bo'lmadi, qayta urinib ko'ring." }; }
@@ -306,25 +308,45 @@ function createShare(d) {
     const spec = [d.mileage(ad), ad.transmission, ad.fuel].filter((x) => x && x !== "—").join(" · ");
     return `🚗 <b>${doing(ad)}</b>\n${esc(nameOf(ad))}\n💰 <b>${esc(priceOf(ad))}</b> · 📍 ${esc(ad.region)}${spec ? "\n" + esc(spec) : ""}\n\nTanishlaringizga ham ayting 🙏`;
   }
+  const HINT = { text: "👇 Yuborish uchun rasmni bosing", start_parameter: "ulashish" }; // natijalar tepasidagi yozuv
+  async function adResult(ad, card) {
+    const first = String(ad.photoId || "").split(",")[0]; if (!first) return null;
+    let file = first;
+    if (card) file = await Promise.race([cardFile(ad), new Promise((r) => setTimeout(() => r(first), 7000))]).catch((e) => { log("inline rasm:", e.description || e.message); return first; });
+    return { type: "photo", id: `ad${ad.id}`, photo_file_id: file, title: nameOf(ad), description: `${priceOf(ad)} · ${ad.region}`, caption: groupCaption(ad), parse_mode: "HTML",
+      reply_markup: new InlineKeyboard().url("📱 Batafsil va barcha rasmlar", appUrl(ad)) };
+  }
+  // Ilova uchun tayyor xabar (WebApp.shareMessage). Bo'lmasa — msgId null, ilova inline yoki havola bilan yuboradi
+  async function prepare(uid, { ad, card }) {
+    let x = null, out = { ok: true, msgId: null, inline: null, url: null };
+    if (card) { x = await social.inlineResult(card, uid); if (!x) return { ok: false, error: "Karta topilmadi." }; out.inline = "k" + card; }
+    else {
+      const [[a]] = await db.execute("SELECT * FROM ads WHERE id = ? AND status = 'active'", [ad]);
+      if (!a || (Number(a.userId) !== Number(uid) && Number(uid) !== ADMIN_ID)) return { ok: false, error: "E'lon faol emas yoki sizga tegishli emas." };
+      out = { ...out, title: nameOf(a), price: priceOf(a), url: shareUrl(a) };
+      if (v(2) !== "B") return out;
+      x = await adResult(a, true); out.inline = "e" + a.id;
+    }
+    if (!(await inlineReady())) { out.inline = null; }
+    if (x) try { const r = await bot.api.raw.savePreparedInlineMessage({ user_id: uid, result: x, allow_user_chats: true, allow_group_chats: true, allow_channel_chats: true }); out.msgId = r.id; }
+    catch (e) { log("tayyor xabar:", e.description || e.message); }
+    return out;
+  }
   async function onInline(ctx) {
     const q = String(ctx.inlineQuery.query || "").trim(), m = /^e(\d{1,10})$/.exec(q);
     const none = () => ctx.answerInlineQuery([], { cache_time: 5, is_personal: true }).catch(() => {});
     try {
       const sk = /^k(\d{1,10})$/.exec(q); // 🎴 karta
-      if (sk) { const x = await social.inlineResult(Number(sk[1]), ctx.from.id); return x ? await ctx.answerInlineQuery([x], { cache_time: 1, is_personal: true }) : none(); }
+      if (sk) { const x = await social.inlineResult(Number(sk[1]), ctx.from.id); return x ? await ctx.answerInlineQuery([x], { cache_time: 1, is_personal: true, button: HINT }) : none(); }
       // «e123» — bitta e'lon; bo'sh — foydalanuvchining o'z faol e'lonlari
       const [ads] = m ? await db.execute("SELECT * FROM ads WHERE id = ? AND status = 'active'", [Number(m[1])])
         : q ? [[]] : await db.execute("SELECT * FROM ads WHERE userId = ? AND status = 'active' ORDER BY id DESC LIMIT 10", [ctx.from.id]);
       const res = [];
       for (const ad of ads) {
-        const first = String(ad.photoId || "").split(",")[0]; if (!first) continue;
-        let file = first;
-        if (m) file = await Promise.race([cardFile(ad), new Promise((r) => setTimeout(() => r(first), 7000))]).catch((e) => { log("inline rasm:", e.description || e.message); return first; });
-        res.push({ type: "photo", id: `ad${ad.id}`, photo_file_id: file, title: nameOf(ad), description: `${priceOf(ad)} · ${ad.region}`, caption: groupCaption(ad), parse_mode: "HTML",
-          reply_markup: new InlineKeyboard().url("📱 Batafsil va barcha rasmlar", appUrl(ad)) });
+        const x = await adResult(ad, !!m); if (x) res.push(x);
       }
       if (!res.length) return none();
-      await ctx.answerInlineQuery(res, { cache_time: 5, is_personal: true });
+      await ctx.answerInlineQuery(res, { cache_time: 5, is_personal: true, button: HINT });
     } catch (e) { log("inline:", e.description || e.message); await none(); }
   }
 
@@ -386,9 +408,10 @@ function createShare(d) {
     try {
       const ks = vm(6);
       if (k || ks.length === 1) { const r = await sendPoster(ctx.from.id, ad, k || ks[0]); if (!r.ok) await ctx.reply("❗️ " + r.error).catch(() => {}); return; }
-      const im = await Promise.all(ks.map((x) => POSTER.jpeg(x, posterData(ad), 900))), kb = new InlineKeyboard(), h = 636, g = 24;
-      const buf = await sharp({ create: { width: 900 + g * 2, height: im.length * (h + g) + g, channels: 3, background: "#cfd6e0" } }).composite(im.map((b, i) => ({ input: b, left: g, top: g + i * (h + g) }))).jpeg({ quality: 85 }).toBuffer();
-      ks.forEach((x) => kb.text(`${x === "A" ? "🟥" : "⬜️"} ${POSTER.VARIANTS[x]}`, `qrp:${ad.id}:${x}`));
+      const im = [], kb = new InlineKeyboard(), h = 495, w = 700, g = 24, cols = ks.length > 1 ? 2 : 1, rowsN = Math.ceil(ks.length / cols);
+      for (const x of ks) im.push(await sharp(await POSTER.jpeg(x, posterData(ad), 1123)).resize(w, h, { fit: "fill" }).toBuffer());
+      const buf = await sharp({ create: { width: cols * (w + g) + g, height: rowsN * (h + g) + g, channels: 3, background: "#cfd6e0" } }).composite(im.map((b, i) => ({ input: b, left: g + (i % cols) * (w + g), top: g + Math.floor(i / cols) * (h + g) }))).jpeg({ quality: 85 }).toBuffer();
+      ks.forEach((x, i) => kb.text(`${{ A: "🟦", B: "🟨", D: "🏷", C: "⬜️" }[x] || ""} ${POSTER.VARIANTS[x]}`, `qrp:${ad.id}:${x}`) && i % 2 && kb.row());
       await ctx.replyWithPhoto(new InputFile(buf, "qogoz.jpg"), { caption: "🖨 <b>Mashina oynasiga QR qog'oz</b>\n\nO'tkinchi QR ni skanerlasa, e'loningiz barcha rasmlari bilan ochiladi. Qaysi birini chiqaramiz?", parse_mode: "HTML", reply_markup: kb });
     } catch (e) { log("qog'oz:", e.description || e.message); await ctx.reply("❗️ Tayyorlab bo'lmadi, qayta urinib ko'ring.").catch(() => {}); } finally { busy.delete(ctx.from.id); }
   });
@@ -405,7 +428,7 @@ function createShare(d) {
     if (n === 1) return { ...published(ad, k), btns: ["📤 Guruhlarga yuborish", "👀 E'lonimni ko'rish"] };
     if (n === 2) return k === "B" ? { img: "card", html: groupCaption(ad), btns: ["📱 Batafsil va barcha rasmlar"] } : { img: null, html: `${esc(shareText(ad))}\n\n<u>${esc(appUrl(ad))}</u>`, btns: [] };
     if (n === 3) return { ...reminder(ad, k, DEMO), btns: ["📤 Guruhlarga yuborish", "🔕 Boshqa eslatmang"] };
-    if (n === 6) return { img: "poster", o: { k }, html: k === "A" ? "Uzoqdan yaxshi ko'rinadi. Rangli printer kerak." : "Oddiy printerda chiqadi, bo'yoq kam ketadi.", btns: [], file: true };
+    if (n === 6) return { img: "poster", o: { k }, html: { A: "Yo'l belgisiga o'xshaydi, telefon — davlat raqami shaklida.", B: "Uzoqdan eng yaxshi ko'zga tashlanadi.", D: "Narx yorliqda. Bo'yoq kamroq ketadi.", C: "Oddiy printerda chiqadi, bo'yoq eng kam ketadi." }[k], btns: [], file: true };
     if (n === 5) return { ...upped(ad, k, DEMO), btns: ["📤 Guruhlarga yuborish", "👀 E'lonimni ko'rish"] };
     return { ...rewardMsg(ad, num("need"), num("ups")), btns: ["🚀 Hozir ko'tarish", "🕖 Keyinroq"], app: k === "B" };
   }
@@ -429,7 +452,7 @@ function createShare(d) {
   // Admin paneldagi namuna rasmi (xotirada qisqa muddat saqlanadi)
   const prevCache = new Map();
   async function previewImage(code) {
-    const m = /^([1-9])([ABC])$/.exec(code); if (!m || !VARIANTS[m[1]].list[m[2]]) return null;
+    const m = /^([1-9])([A-D])$/.exec(code); if (!m || !VARIANTS[m[1]].list[m[2]]) return null;
     const ad = await sampleAd(); if (!ad) return null;
     const s = sampleMsg(ad, Number(m[1]), m[2]); if (!s.img) return null;
     const key = `${isAutoOn("shr_views") ? "v" : ""}${s.img}${(s.o && s.o.n) || ""}${(s.o && s.o.k) || ""}|${ad.id}|${priceOf(ad)}|${num("need")}|${num("ups")}`;
@@ -440,7 +463,7 @@ function createShare(d) {
     if (VARIANTS[n].multi) { // yoqilgan bo'lsa — olib tashlanadi, bo'lmasa — qo'shiladi
       const on = vm(n), next = on.includes(k) ? on.filter((x) => x !== k) : Object.keys(VARIANTS[n].list).filter((x) => on.includes(x) || x === k);
       if (!next.length) return { ok: false, error: "Kamida bitta ko'rinish qolishi kerak. Butunlay yopish uchun bo'limni o'chiring." };
-      await setSetting("share:v" + n, next.join("")); return { ok: true, cur: next.join("") };
+      await setSetting(n === 6 ? "share:poster" : "share:v" + n, next.join("")); return { ok: true, cur: next.join("") };
     }
     await setSetting("share:v" + n, k); return { ok: true, cur: k }; }
   async function setNum(k, val) {
@@ -474,7 +497,7 @@ function createShare(d) {
     return t + `<i>Aniq son yozish: /ulashish 25 (25 kishi) yoki /ulashish 25 2 (25 kishi, 2 ta UP).</i>\n` + (v(2) === "B" && inlineState === false ? "\n⚠️ <b>2B uchun inline rejim yoqilmagan.</b> @BotFather → /setinline → botni tanlang → istalgan matn yozing (masalan: E'lon). Yoqilguncha 2A ishlaydi.\n" : "");
   }
   const adminOnly = (f) => async (ctx) => { if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {}); return f(ctx); };
-  bot.callbackQuery(/^shr_v:([1-9])([ABC])$/, adminOnly(async (ctx) => {
+  bot.callbackQuery(/^shr_v:([1-9])([A-D])$/, adminOnly(async (ctx) => {
     const r = await setVariant(Number(ctx.match[1]), ctx.match[2]); await ctx.answerCallbackQuery({ text: r.ok ? "✅ Saqlandi" : r.error, show_alert: !r.ok }).catch(() => {}); await d.refreshAdmin(ctx);
   }));
   bot.callbackQuery(/^shr_p:([1-9])$/, adminOnly(async (ctx) => {
@@ -499,6 +522,6 @@ function createShare(d) {
     await ctx.reply(`📤 <b>Ulashish</b>\n\n🎁 Havoladan <b>${num("need")} kishi</b> kirsa — <b>${num("ups")} ta</b> bepul UP (bitta e'longa ko'pi bilan ${num("max")} marta)${rewardOn() ? "" : " · ⛔️ o'chiq"}\n` +
       (s ? `\n📊 <b>30 kun:</b> ${s.sent} ta xabar · ${s.ads} ta e'lon havolasidan ${s.visits} kishi kirdi · ${s.rewards} marta mukofot\n` : "") + "\n<i>Boshqa sozlamalar: admin panel → 📤 Ulashish</i>", { parse_mode: "HTML" });
   });
-  return { social, ensure, onPublished, onUp, upKb, onInline, hit, qrHit, posterOn, posterPreviews, sendPoster, tick, forAds, inlineReady, shareUrl, adminInfo, previewImage, setVariant, setNum, sendSample, botView, linkOn, rewardOn, v, num, on: () => isAutoOn("shr_msg") || linkOn(), image };
+  return { social, ensure, onPublished, onUp, upKb, prepare, onInline, hit, qrHit, posterOn, posterPreviews, sendPoster, tick, forAds, inlineReady, shareUrl, adminInfo, previewImage, setVariant, setNum, sendSample, botView, linkOn, rewardOn, v, num, on: () => isAutoOn("shr_msg") || linkOn(), image };
 }
 module.exports = { createShare, FEATURES, VARIANTS, NUMS };
