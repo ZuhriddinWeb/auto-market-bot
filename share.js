@@ -18,6 +18,10 @@ const VARIANTS = {
   4: { title: "Bepul UP mukofoti", key: "shr_reward", list: { A: "Faqat botda xabar", B: "Botda xabar va ilovada hisob" } },
   // multi — sotuvchiga bir nechta ko'rinish birga taklif qilinadi (kamida bittasi yoqilgan turadi)
   6: { title: "Oynaga QR qog'oz", key: "shr_poster", multi: true, list: POSTER.VARIANTS },
+  // 🎴 Kartalar (social.js). fixed — ko'rinish mashinalar soniga qarab o'zi tanlanadi
+  7: { title: "«Qaysi birini olay?»", key: "shr_compare", fixed: true, list: { A: "2 ta mashina yonma-yon", B: "3 ta mashina ro'yxati" } },
+  8: { title: "«Yangi mashina muborak!»", key: "shr_greet", multi: true, list: { A: "Qizil lenta", B: "Guvohnoma", C: "Yo'l belgisi «Oq yo'l!»" } },
+  9: { title: "«Mashinam qancha turadi?»", key: "shr_value", list: { A: "Narx va oraliq", B: "Avtomobil raqami uslubida" } },
   5: { title: "UP qilingandagi xabar", key: "shr_onup", list: { A: "Faqat matn", B: "Raqamli kartochka" } },
 };
 const NUMS = { // sozlama: [boshlang'ich, eng kam, eng ko'p, nomi, birligi]
@@ -33,7 +37,11 @@ const FEATURES = [
   { key: "shr_remind", group: "ulash", btn: "Ertasiga bitta eslatma", title: "👀 E'lon natijasi va «yana guruhga yuboring» eslatmasi, har e'longa faqat bir marta. Sotuvchi «Boshqa eslatmang» deb o'chira oladi", when: "ertasiga, belgilangan soatda" },
   { key: "shr_reward", group: "ulash", btn: "Mukofot: bepul UP", title: "🎁 Havoladan belgilangan son odam kirsa — sotuvchiga bepul UP. Sonlar: admin panel → Ulashish", when: "maqsadga yetganda" },
   { key: "shr_onup", group: "ulash", btn: "UP qilinganda ham «guruhlarga yuboring»", title: "🚀 E'lon UP qilinganda ham natija va «Guruhlarga yuborish» tugmasi boradi. Har kuni UP qiladiganga har safar emas, belgilangan kunda bir marta; orada — oddiy xabar", when: "e'lon tepaga ko'tarilganda" },
+  { key: "shr_views", group: "ulash", btn: "Ilovadagi ko'rishlar sonini ko'rsatish", title: "👁 UP va ertasiga eslatma xabarida «ilovada N kishi ko'rdi» chiqsinmi. Ilovada odam ko'payganda yoqing (3 tadan kam bo'lsa baribir chiqmaydi)", when: "UP va eslatmada" },
   { key: "shr_poster", group: "ulash", btn: "Oynaga QR qog'oz (A4)", title: "🖨 Sotuvchi e'lonidan tayyor A4 varaq oladi: SOTILADI, narx, telefon va QR kod. Mashina oynasiga yopishtiradi, o'tkinchi skanerlasa — e'lon ochiladi", when: "sotuvchi so'raganda" },
+  { key: "shr_compare", group: "ulash", btn: "«Qaysi birini olay?» (ovoz berish)", title: "🤔 Xaridor saqlaganlaridan 2–3 tasini belgilab, guruhiga solishtirma rasm va ovoz berish yuboradi", when: "ilovada «Saqlangan»" },
+  { key: "shr_greet", group: "ulash", btn: "«Yangi mashina muborak!» kartasi", title: "🎉 Mashina olgan odamga chiroyli tabrik kartasi: ism, mashina va rasm. O'zi yoki do'sti yasaydi", when: "ilovada «Xizmatlar», botda /muborak" },
+  { key: "shr_value", group: "ulash", btn: "Baholash kartasi", title: "🧮 Narx aniqlangach natijani rasm qilib do'stlarga yuborish. O'xshash e'lonlar kam bo'lsa — karta chiqmaydi", when: "mashina baholanganda" },
 ];
 
 function createShare(d) {
@@ -47,6 +55,12 @@ function createShare(d) {
   // multi bo'limda — yoqilgan harflar («AC»)
   const vm = (n) => { const all = Object.keys(VARIANTS[n].list), x = String(getSetting("share:v" + n) || ""), on = all.filter((k) => x.includes(k)); return on.length ? on : all; };
   const v = (n) => { if (VARIANTS[n].multi) return vm(n).join(""); const x = getSetting("share:v" + n); return VARIANTS[n].list[x] ? x : "B"; };
+  const store = async (buf) => { // rasmni Telegram'ga yuklab file_id olish: xabar darrov o'chiriladi, file_id qoladi
+    const chat = d.storeChat || ADMIN_ID, m = await bot.api.sendPhoto(chat, new InputFile(buf, "karta.jpg"), { disable_notification: true });
+    bot.api.deleteMessage(chat, m.message_id).catch(() => {}); return m.photo[m.photo.length - 1].file_id;
+  };
+  const social = require("./social").createSocial({ db, bot, ADMIN_ID, InlineKeyboard, InputFile, isAutoOn, appLink: d.appLink, botName: d.botName || "arzonida_bot", photo: d.photo, store, mileage: d.mileage,
+    price: (ad) => plain((d.priceShort || d.price)(ad)), inlineReady: () => inlineReady(), styles: (n) => vm(n), style: (n) => v(n), model: d.model, estimate: d.estimate });
   const isRent = (ad) => ad.deal_type === "rent";
   const doing = (ad) => (isRent(ad) ? "Mashinamni ijaraga beraman" : ad.nasiya_json ? "Mashinamni nasiyaga ham sotaman" : "Mashinamni sotyapman");
   const priceOf = (ad) => plain(d.price(ad));
@@ -60,6 +74,7 @@ function createShare(d) {
     await db.execute("CREATE TABLE IF NOT EXISTS ad_share_hits (ad_id INT NOT NULL, user_id BIGINT NOT NULL, at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (ad_id, user_id), INDEX (at))");
     await db.execute("ALTER TABLE ad_share ADD COLUMN posters INT NOT NULL DEFAULT 0").catch(() => {});
     await db.execute("CREATE TABLE IF NOT EXISTS ad_qr_hits (ad_id INT NOT NULL, user_id BIGINT NOT NULL, at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (ad_id, user_id), INDEX (at))");
+    await social.ensure();
     await db.execute("CREATE TABLE IF NOT EXISTS ad_share_mute (user_id BIGINT PRIMARY KEY)");
   }
 
@@ -165,6 +180,7 @@ function createShare(d) {
   // ---------- 🖼 Rasmlar ----------
   const W = 1200;
   async function image(kind, ad, o = {}) {
+    if (kind === "social") { const l = await sampleAds(); return l.length ? social.sampleImage(o.n, o.k, l) : null; }
     if (kind === "poster") return POSTER.jpeg(o.k, posterData(ad), 900);
     const U = require("./postcard2").util, { T, fit } = U, PH = 800;
     const strip = { steps: 270, goal: 210, stats: 270, card: 0 }[kind], H = PH + strip;
@@ -190,7 +206,7 @@ function createShare(d) {
         <rect x="50" y="${PH + 122}" width="${w}" height="38" rx="19" fill="#0b1e3d"/><rect x="50" y="${PH + 122}" width="${f}" height="38" rx="19" fill="#ffc83d"/>`;
     } else if (kind === "stats") {
       s += `<rect y="${PH}" width="${W}" height="${strip}" fill="#14305c"/>`;
-      const cells = [[o.views, "ilovada", "ko'rdi"], ...(o.n == null ? [] : [[o.n, "sizning", "havolangizdan", 1]]), [o.contacts, "raqamni", "ochdi"]];
+      const cells = [...(o.views ? [[o.views, "ilovada", "ko'rdi"]] : []), ...(o.n ? [[o.n, "sizning", "havolangizdan", 1]] : []), ...(o.contacts ? [[o.contacts, "raqamni", "ochdi"]] : [])]; // 0 lar chiqmaydi
       cells.forEach(([n, a, b, y], i) => { const x = (W / cells.length) * (i + 0.5); s += T(x, PH + 112, String(n), { size: 92, w: 800, fill: y ? "#ffc83d" : "#fff", a: "middle" }) + T(x, PH + 172, a, { size: 40, w: 600, fill: "#b9cbe6", a: "middle" }) + T(x, PH + 220, b, { size: 40, w: 600, fill: "#b9cbe6", a: "middle" }); });
     }
     s += "</svg>";
@@ -205,17 +221,22 @@ function createShare(d) {
     if (k === "C") return { img: "goal", o: { cur: 0, need: num("need"), ups: num("ups") }, html: `<b>Guruhlarga yuboring, ${num("ups")} ta bepul UP oling!</b>\n\nHavolangizdan ${num("need")} kishi kirsa, e'loningizni kanalda bepul yana tepaga chiqarasiz. O'zingiz a'zo bo'lgan guruhlarga yuboring 👇` + end };
     return { img: "steps", html: `🎉 <b>Kanalga chiqdi, oxirgi qadam qoldi!</b>\n\nTanishlaringiz ham ko'rsin: mahalla, ish va qarindoshlar guruhiga yuboring 👇` + end };
   }
+  // Ilovadagi ko'rishlar soni faqat «shr_views» yoqilganda chiqadi (hali ilovada odam kam)
+  function statImg(st, n) {
+    const o = { views: isAutoOn("shr_views") && st.views >= 3 ? st.views : null, contacts: st.contacts || null, n: n || null };
+    return o.views || o.contacts || o.n ? { img: "stats", o } : { img: "card" }; // ko'rsatadigan raqam yo'q — mashina rasmi, narxi
+  }
   function reminder(ad, k, st) {
-    const n = linkOn() ? st.n : null, few = st.views < 3 && !n;
+    const n = linkOn() ? st.n : null, views = isAutoOn("shr_views") && st.views >= 3;
     const body = n ? `<b>Siz yuborgan havoladan ${n} kishi kirdi 👏</b>\n\nYana bitta guruhga yuborsangiz, ko'proq odam ko'radi 👇`
       : `${n === 0 ? "Havolangizdan hali hech kim kirmadi. " : ""}${num("hour") >= 17 ? "Kechqurun guruhlarda odam ko'p bo'ladi, hozir yuborib ko'ring" : "Guruhlaringizga yuborib ko'ring, ko'proq odam ko'radi"} 👇`;
-    if (k === "B" && !few) return { img: "stats", o: { views: st.views, contacts: st.contacts, n }, html: n ? body : `👀 <b>${esc(ad.carDetails)}</b>\n\n${body}` };
-    return { img: null, html: `👀 <b>${esc(ad.carDetails)}</b> ${few ? "e'loningiz kanalda turibdi." : `e'loningizni ilovada <b>${st.views} kishi</b> ko'rdi.`}\n\n${body}` };
+    if (k === "B") return { ...statImg(st, n), html: n ? body : `👀 <b>${esc(ad.carDetails)}</b> e'loningiz kanalda turibdi.\n\n${body}` };
+    return { img: null, html: `👀 <b>${esc(ad.carDetails)}</b> ${views ? `e'loningizni ilovada <b>${st.views} kishi</b> ko'rdi.` : "e'loningiz kanalda turibdi."}${st.contacts ? ` Raqamingizni <b>${st.contacts} kishi</b> ochdi.` : ""}\n\n${body}` };
   }
   function upped(ad, k, st) {
     const n = linkOn() ? st.n : null;
     const html = `🚀 <b>${esc(ad.carDetails)}</b> kanalda yana tepaga chiqdi!\n\n${n ? `Shu paytgacha siz yuborgan havoladan <b>${n} kishi</b> kirgan 👏 ` : ""}Hozir guruhlarga ham yuborsangiz, kanaldan tashqaridagilar ham ko'radi 👇`;
-    return k === "B" && (st.views >= 3 || n) ? { img: "stats", o: { views: st.views, contacts: st.contacts, n }, html } : { img: null, html };
+    return k === "B" ? { ...statImg(st, n), html } : { img: null, html };
   }
   const rewardMsg = (ad, n, ups) => ({ img: null, html: `🎁 <b>Tabriklaymiz, ${ups} ta bepul UP oldingiz!</b>\n\n<b>${esc(ad.carDetails)}</b> havolangizdan ${n} kishi kirdi. E'loningizni kanalda yana tepaga chiqarishingiz mumkin 👇`,
     kb: new InlineKeyboard().text("🚀 Hozir ko'tarish", `shr_up:${ad.id}`).row().text("🕖 Keyinroq", "shr_later") });
@@ -258,6 +279,12 @@ function createShare(d) {
     } catch (e) { if (/blocked|deactivated|chat not found/i.test(e.description || e.message || "")) return true; log("UP:", e.description || e.message); return false; }
   }
 
+  // Oraliqdagi oddiy UP xabari ostiga ham ulashish tugmasi (shr_onup o'chiq bo'lsa — tugmasiz, avvalgidek)
+  async function upKb(ad, msgId) {
+    if (!isAutoOn("shr_onup") || ad.source === "import") return undefined;
+    try { const kb = await addShareBtn(new InlineKeyboard(), ad); if (msgId) kb.row().url("👀 E'lonimni ko'rish", d.postLink(msgId)); return kb; } catch (e) { log("UP tugma:", e.message); return undefined; }
+  }
+
   // ---------- 2B: guruhga rasmli e'lon (inline) ----------
   // Rasm Telegram'ga bir marta yuklanadi (log kanaliga jimgina yuborib, darrov o'chiriladi), keyin file_id ishlatiladi
   const making = new Map();
@@ -267,10 +294,7 @@ function createShare(d) {
     if (r && r.card_file && r.card_key === key) return r.card_file;
     if (making.has(ad.id)) return making.get(ad.id);
     const job = (async () => {
-      const buf = await image("card", ad), chat = d.storeChat || ADMIN_ID;
-      const m = await bot.api.sendPhoto(chat, new InputFile(buf, "elon.jpg"), { disable_notification: true });
-      bot.api.deleteMessage(chat, m.message_id).catch(() => {});
-      const f = m.photo[m.photo.length - 1].file_id;
+      const f = await store(await image("card", ad));
       await db.execute("INSERT INTO ad_share (ad_id, card_file, card_key) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE card_file = VALUES(card_file), card_key = VALUES(card_key)", [ad.id, f, key]);
       return f;
     })().finally(() => making.delete(ad.id));
@@ -285,6 +309,8 @@ function createShare(d) {
     const q = String(ctx.inlineQuery.query || "").trim(), m = /^e(\d{1,10})$/.exec(q);
     const none = () => ctx.answerInlineQuery([], { cache_time: 5, is_personal: true }).catch(() => {});
     try {
+      const sk = /^k(\d{1,10})$/.exec(q); // 🎴 karta
+      if (sk) { const x = await social.inlineResult(Number(sk[1]), ctx.from.id); return x ? await ctx.answerInlineQuery([x], { cache_time: 1, is_personal: true }) : none(); }
       // «e123» — bitta e'lon; bo'sh — foydalanuvchining o'z faol e'lonlari
       const [ads] = m ? await db.execute("SELECT * FROM ads WHERE id = ? AND status = 'active'", [Number(m[1])])
         : q ? [[]] : await db.execute("SELECT * FROM ads WHERE userId = ? AND status = 'active' ORDER BY id DESC LIMIT 10", [ctx.from.id]);
@@ -372,7 +398,9 @@ function createShare(d) {
     const [[ad]] = await db.execute("SELECT * FROM ads WHERE status = 'active' AND photoId IS NOT NULL AND photoId <> '' ORDER BY id DESC LIMIT 1");
     return ad || null;
   }
+  async function sampleAds() { const [r] = await db.execute("SELECT * FROM ads WHERE status = 'active' AND photoId IS NOT NULL AND photoId <> '' AND deal_type <> 'rent' ORDER BY id DESC LIMIT 3"); return r; }
   function sampleMsg(ad, n, k) {
+    if (n >= 7) return { img: "social", o: { n, k }, ...social.sampleCaption(n) };
     if (n === 1) return { ...published(ad, k), btns: ["📤 Guruhlarga yuborish", "👀 E'lonimni ko'rish"] };
     if (n === 2) return k === "B" ? { img: "card", html: groupCaption(ad), btns: ["📱 Batafsil va barcha rasmlar"] } : { img: null, html: `${esc(shareText(ad))}\n\n<u>${esc(appUrl(ad))}</u>`, btns: [] };
     if (n === 3) return { ...reminder(ad, k, DEMO), btns: ["📤 Guruhlarga yuborish", "🔕 Boshqa eslatmang"] };
@@ -388,24 +416,24 @@ function createShare(d) {
       LEFT JOIN (SELECT DISTINCT ad_id FROM ad_share_hits) h ON h.ad_id = s.ad_id WHERE s.sent_at BETWEEN NOW() - INTERVAL 30 DAY AND NOW() - INTERVAL 1 DAY GROUP BY shared`);
     const g = (f) => { const r = c.find((x) => !!Number(x.shared) === f); return r ? { c: Number(r.c), views: Math.round(Number(r.views) || 0), contacts: Math.round((Number(r.contacts) || 0) * 10) / 10 } : { c: 0, views: 0, contacts: 0 }; };
     const [[p]] = await db.execute("SELECT (SELECT COALESCE(SUM(posters), 0) FROM ad_share) posters, (SELECT COUNT(*) FROM ad_qr_hits WHERE at >= NOW() - INTERVAL 30 DAY) scans");
-    return { posters: Number(p.posters) || 0, scans: Number(p.scans) || 0, sent: Number(a.sent) || 0, rewards: Number(a.rewards) || 0, visits: Number(b.visits) || 0, ads: Number(b.ads) || 0, shared: g(true), other: g(false) };
+    return { cards: await social.stats().catch(() => null), posters: Number(p.posters) || 0, scans: Number(p.scans) || 0, sent: Number(a.sent) || 0, rewards: Number(a.rewards) || 0, visits: Number(b.visits) || 0, ads: Number(b.ads) || 0, shared: g(true), other: g(false) };
   }
   async function adminInfo() {
     const ad = await sampleAd();
-    return { ok: true, inline: await inlineReady(true), adId: ad ? ad.id : null, stats: await stats().catch(() => null),
+    return { ok: true, views: isAutoOn("shr_views"), inline: await inlineReady(true), adId: ad ? ad.id : null, stats: await stats().catch(() => null),
       nums: Object.keys(NUMS).map((k) => ({ key: k, val: num(k), min: NUMS[k][1], max: NUMS[k][2], label: NUMS[k][3], unit: NUMS[k][4] })),
-      parts: [1, 2, 3, 4, 5, 6].map((n) => { const V = VARIANTS[n], f = FEATURES.find((x) => x.key === V.key); return { n, title: V.title, key: V.key, on: isAutoOn(V.key), multi: !!V.multi, sub: plain(f.title).replace(/^\S+\s/, ""), cur: v(n),
-        list: Object.keys(V.list).map((k) => { const m = ad ? sampleMsg(ad, n, k) : null; return { k, name: V.list[k], img: m && m.img ? `/share-prev/${n}${k}.jpg?a=${ad.id}&t=${num("need")}-${num("ups")}` : null, html: m ? m.html : "", btns: m ? m.btns : [], app: !!(m && m.app) }; }) }; }) };
+      parts: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => { const V = VARIANTS[n], f = FEATURES.find((x) => x.key === V.key); return { n, title: V.title, key: V.key, on: isAutoOn(V.key), multi: !!V.multi, fixed: !!V.fixed, sub: plain(f.title).replace(/^\S+\s/, ""), cur: v(n),
+        list: Object.keys(V.list).map((k) => { const m = ad ? sampleMsg(ad, n, k) : null; return { k, name: V.list[k], img: m && m.img ? `/share-prev/${n}${k}.jpg?a=${ad.id}&t=${num("need")}-${num("ups")}-${isAutoOn("shr_views") ? 1 : 0}` : null, html: m ? m.html : "", btns: m ? m.btns : [], app: !!(m && m.app) }; }) }; }) };
   }
   // Admin paneldagi namuna rasmi (xotirada qisqa muddat saqlanadi)
   const prevCache = new Map();
   async function previewImage(code) {
-    const m = /^([1-6])([ABC])$/.exec(code); if (!m || !VARIANTS[m[1]].list[m[2]]) return null;
+    const m = /^([1-9])([ABC])$/.exec(code); if (!m || !VARIANTS[m[1]].list[m[2]]) return null;
     const ad = await sampleAd(); if (!ad) return null;
     const s = sampleMsg(ad, Number(m[1]), m[2]); if (!s.img) return null;
-    const key = `${s.img}${(s.o && s.o.k) || ""}|${ad.id}|${priceOf(ad)}|${num("need")}|${num("ups")}`;
+    const key = `${isAutoOn("shr_views") ? "v" : ""}${s.img}${(s.o && s.o.n) || ""}${(s.o && s.o.k) || ""}|${ad.id}|${priceOf(ad)}|${num("need")}|${num("ups")}`;
     if (prevCache.has(key)) return prevCache.get(key);
-    const buf = await image(s.img, ad, s.o); if (prevCache.size > 8) prevCache.clear(); prevCache.set(key, buf); return buf;
+    const buf = await image(s.img, ad, s.o); if (!buf) return null; if (prevCache.size > 14) prevCache.clear(); prevCache.set(key, buf); return buf;
   }
   async function setVariant(n, k) { if (!VARIANTS[n] || !VARIANTS[n].list[k]) return { ok: false, error: "Noma'lum ko'rinish" };
     if (VARIANTS[n].multi) { // yoqilgan bo'lsa — olib tashlanadi, bo'lmasa — qo'shiladi
@@ -425,15 +453,16 @@ function createShare(d) {
     if (!VARIANTS[n] || !VARIANTS[n].list[k]) return { ok: false, error: "Noma'lum ko'rinish" };
     const ad = await sampleAd(); if (!ad) return { ok: false, error: "Namuna uchun faol e'lon yo'q" };
     if (n === 6) return sendPoster(ADMIN_ID, ad, k, true);
-    const s = sampleMsg(ad, n, k), kb = n === 1 || n === 5 ? await pubKb(ad, ad.channelMsgId) : n === 2 ? new InlineKeyboard().url("📱 Batafsil va barcha rasmlar", d.appLink("ad_" + ad.id)) : n === 3 ? await remKb(ad)
+    const s = sampleMsg(ad, n, k), kb = n >= 7 ? undefined : n === 1 || n === 5 ? await pubKb(ad, ad.channelMsgId) : n === 2 ? new InlineKeyboard().url("📱 Batafsil va barcha rasmlar", d.appLink("ad_" + ad.id)) : n === 3 ? await remKb(ad)
       : new InlineKeyboard().text("🚀 Hozir ko'tarish", "noop").row().text("🕖 Keyinroq", "shr_later");
     try { await deliver(ADMIN_ID, ad, s, n === 2 && k === "A" ? undefined : kb); return { ok: true }; } catch (e) { return { ok: false, error: e.description || e.message }; }
   }
   // Botdagi sahifa: ⏰ Avto-xabarlar → 📤 Ulashish
   function botView(kb) {
     let t = `\n<b>Ko'rinishi</b> (👁 — namuna sizga yuboriladi):\n`;
-    for (const n of [1, 2, 3, 4, 5, 6]) {
-      const V = VARIANTS[n], c = v(n); t += V.multi ? `${n}. ${V.title}: <b>${vm(n).map((k) => V.list[k]).join(" + ")}</b>\n` : `${n}. ${V.title}: <b>${n}${c}</b> — ${V.list[c]}\n`;
+    for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+      const V = VARIANTS[n], c = v(n); if (V.fixed) { t += `${n}. ${V.title}\n`; kb.text(`${n}. ${V.title}`, "noop").text("👁", `shr_p:${n}`).row(); continue; }
+      t += V.multi ? `${n}. ${V.title}: <b>${vm(n).map((k) => V.list[k]).join(" + ")}</b>\n` : `${n}. ${V.title}: <b>${n}${c}</b> — ${V.list[c]}\n`;
       Object.keys(V.list).forEach((k) => kb.text(`${c.includes(k) ? "✅ " : ""}${n}${k}`, `shr_v:${n}${k}`)); kb.text("👁", `shr_p:${n}`).row();
     }
     t += "\n<b>Sonlar:</b>\n";
@@ -444,10 +473,10 @@ function createShare(d) {
     return t + `<i>Aniq son yozish: /ulashish 25 (25 kishi) yoki /ulashish 25 2 (25 kishi, 2 ta UP).</i>\n` + (v(2) === "B" && inlineState === false ? "\n⚠️ <b>2B uchun inline rejim yoqilmagan.</b> @BotFather → /setinline → botni tanlang → istalgan matn yozing (masalan: E'lon). Yoqilguncha 2A ishlaydi.\n" : "");
   }
   const adminOnly = (f) => async (ctx) => { if (ctx.from.id !== ADMIN_ID) return ctx.answerCallbackQuery().catch(() => {}); return f(ctx); };
-  bot.callbackQuery(/^shr_v:([1-6])([ABC])$/, adminOnly(async (ctx) => {
+  bot.callbackQuery(/^shr_v:([1-9])([ABC])$/, adminOnly(async (ctx) => {
     const r = await setVariant(Number(ctx.match[1]), ctx.match[2]); await ctx.answerCallbackQuery({ text: r.ok ? "✅ Saqlandi" : r.error, show_alert: !r.ok }).catch(() => {}); await d.refreshAdmin(ctx);
   }));
-  bot.callbackQuery(/^shr_p:([1-6])$/, adminOnly(async (ctx) => {
+  bot.callbackQuery(/^shr_p:([1-9])$/, adminOnly(async (ctx) => {
     await ctx.answerCallbackQuery({ text: "⏳ Namunalar yuborilmoqda..." }).catch(() => {});
     const n = Number(ctx.match[1]);
     for (const k of Object.keys(VARIANTS[n].list)) {
@@ -469,6 +498,6 @@ function createShare(d) {
     await ctx.reply(`📤 <b>Ulashish</b>\n\n🎁 Havoladan <b>${num("need")} kishi</b> kirsa — <b>${num("ups")} ta</b> bepul UP (bitta e'longa ko'pi bilan ${num("max")} marta)${rewardOn() ? "" : " · ⛔️ o'chiq"}\n` +
       (s ? `\n📊 <b>30 kun:</b> ${s.sent} ta xabar · ${s.ads} ta e'lon havolasidan ${s.visits} kishi kirdi · ${s.rewards} marta mukofot\n` : "") + "\n<i>Boshqa sozlamalar: admin panel → 📤 Ulashish</i>", { parse_mode: "HTML" });
   });
-  return { ensure, onPublished, onUp, onInline, hit, qrHit, posterOn, posterPreviews, sendPoster, tick, forAds, inlineReady, shareUrl, adminInfo, previewImage, setVariant, setNum, sendSample, botView, linkOn, rewardOn, v, num, on: () => isAutoOn("shr_msg") || linkOn(), image };
+  return { social, ensure, onPublished, onUp, upKb, onInline, hit, qrHit, posterOn, posterPreviews, sendPoster, tick, forAds, inlineReady, shareUrl, adminInfo, previewImage, setVariant, setNum, sendSample, botView, linkOn, rewardOn, v, num, on: () => isAutoOn("shr_msg") || linkOn(), image };
 }
 module.exports = { createShare, FEATURES, VARIANTS, NUMS };
